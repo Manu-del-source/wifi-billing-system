@@ -1,0 +1,696 @@
+// ==========================================================================
+// WiFi Billing & Hotspot Management System — Prisma Schema
+// Multi-tenant: every operational record is scoped to a Tenant (an ISP /
+// cyber café / estate / hotel account). SUPER_ADMIN operates above tenants.
+// ==========================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// --------------------------------------------------------------------------
+// Enums
+// --------------------------------------------------------------------------
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  TECHNICIAN
+  CASHIER
+  CUSTOMER
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+  TRIAL
+  CANCELLED
+}
+
+enum CustomerStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  BLACKLISTED
+  PENDING_KYC
+}
+
+enum IdentityDocType {
+  NATIONAL_ID
+  PASSPORT
+  ALIEN_ID
+  MILITARY_ID
+}
+
+enum PackageType {
+  TIME_BASED
+  DATA_BASED
+  UNLIMITED
+  HOURLY
+  DAILY
+  WEEKLY
+  MONTHLY
+  NIGHT_BUNDLE
+  CUSTOM
+}
+
+enum PackageAuthMode {
+  HOTSPOT
+  PPPOE
+  BOTH
+}
+
+enum VoucherStatus {
+  UNUSED
+  ACTIVE
+  EXPIRED
+  USED
+  REVOKED
+}
+
+enum LoginMethod {
+  USERNAME_PASSWORD
+  PHONE_NUMBER
+  OTP
+  VOUCHER
+  QR_CODE
+  SOCIAL
+  MAC_AUTO_LOGIN
+}
+
+enum SessionStatus {
+  ACTIVE
+  CLOSED
+  EXPIRED
+  TERMINATED
+}
+
+enum PaymentMethod {
+  MPESA_STK
+  MPESA_PAYBILL
+  MPESA_TILL
+  MPESA_B2C
+  MPESA_C2B
+  AIRTEL_MONEY
+  BANK_TRANSFER
+  CASH
+  WALLET
+  MANUAL
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  REVERSED
+  REFUNDED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PAID
+  OVERDUE
+  VOID
+}
+
+enum RouterVendor {
+  MIKROTIK
+  UBIQUITI
+  CISCO
+  OTHER
+}
+
+enum RouterStatus {
+  ONLINE
+  OFFLINE
+  DEGRADED
+  UNKNOWN
+}
+
+enum NotificationChannel {
+  SMS
+  WHATSAPP
+  EMAIL
+  PUSH
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  FAILED
+  DELIVERED
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FIXED_AMOUNT
+}
+
+// --------------------------------------------------------------------------
+// Platform / Tenancy
+// --------------------------------------------------------------------------
+
+/// A Tenant represents one ISP / cyber café / estate / hotel operator.
+/// SUPER_ADMIN users span all tenants; every other role is tenant-scoped.
+model Tenant {
+  id            String       @id @default(uuid())
+  name          String
+  slug          String       @unique
+  status        TenantStatus @default(TRIAL)
+  planCode      String?      // subscription plan the ISP itself is on
+  logoUrl       String?
+  primaryColor  String?
+  customDomain  String?      @unique
+  contactEmail  String
+  contactPhone  String
+  address       String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  users         User[]
+  branches      Branch[]
+  customers     Customer[]
+  packages      Package[]
+  vouchers      Voucher[]
+  routers       Router[]
+  payments      Payment[]
+  invoices      Invoice[]
+  promoCodes    PromoCode[]
+  settings      TenantSetting?
+  auditLogs     AuditLog[]
+  notifications Notification[]
+  webhooks      WebhookLog[]
+
+  @@map("tenants")
+}
+
+model TenantSetting {
+  id                String   @id @default(uuid())
+  tenantId          String   @unique
+  tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  // Company profile / branding
+  companyName       String?
+  taxId             String?
+  taxRatePercent     Decimal? @db.Decimal(5, 2)
+  currency          String   @default("KES")
+  timezone          String   @default("Africa/Nairobi")
+
+  // SMTP
+  smtpHost          String?
+  smtpPort          Int?
+  smtpUser          String?
+  smtpPasswordEnc   String?
+  smtpFromAddress   String?
+
+  // SMS gateway (e.g. Africa's Talking / Twilio)
+  smsProvider       String?
+  smsApiKeyEnc      String?
+  smsSenderId       String?
+
+  // WhatsApp
+  whatsappProvider  String?
+  whatsappApiKeyEnc String?
+
+  // M-Pesa Daraja
+  mpesaEnv              String?  // "sandbox" | "production"
+  mpesaShortCode        String?
+  mpesaConsumerKeyEnc   String?
+  mpesaConsumerSecretEnc String?
+  mpesaPasskeyEnc       String?
+  mpesaCallbackUrl      String?
+
+  // Airtel Money
+  airtelClientIdEnc     String?
+  airtelClientSecretEnc String?
+
+  // Grace / renewal policy
+  gracePeriodHours  Int      @default(24)
+  expiryReminderHrs Int      @default(24)
+
+  updatedAt         DateTime @updatedAt
+
+  @@map("tenant_settings")
+}
+
+model Branch {
+  id         String   @id @default(uuid())
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name       String
+  address    String?
+  latitude   Decimal? @db.Decimal(9, 6)
+  longitude  Decimal? @db.Decimal(9, 6)
+  createdAt  DateTime @default(now())
+
+  routers    Router[]
+  customers  Customer[]
+  users      User[]
+
+  @@map("branches")
+}
+
+// --------------------------------------------------------------------------
+// Users & Auth
+// --------------------------------------------------------------------------
+
+model User {
+  id                String    @id @default(uuid())
+  tenantId          String?
+  tenant            Tenant?   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId          String?
+  branch            Branch?   @relation(fields: [branchId], references: [id])
+
+  fullName          String
+  email             String    @unique
+  phone             String?   @unique
+  passwordHash      String
+  role              Role
+  isActive          Boolean   @default(true)
+
+  // 2FA
+  twoFactorEnabled  Boolean   @default(false)
+  twoFactorSecretEnc String?
+
+  lastLoginAt       DateTime?
+  lastLoginIp       String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  customerProfile   Customer? @relation("UserCustomer")
+  auditLogs         AuditLog[]
+  refreshTokens     RefreshToken[]
+  technicianTasks   RouterMaintenanceLog[]
+
+  @@index([tenantId, role])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@map("refresh_tokens")
+}
+
+// --------------------------------------------------------------------------
+// Customers / KYC
+// --------------------------------------------------------------------------
+
+model Customer {
+  id               String          @id @default(uuid())
+  tenantId         String
+  tenant           Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId         String?
+  branch           Branch?         @relation(fields: [branchId], references: [id])
+
+  userId           String?         @unique
+  user             User?           @relation("UserCustomer", fields: [userId], references: [id])
+
+  fullName         String
+  phone            String
+  email            String?
+  identityDocType  IdentityDocType?
+  identityDocNo    String?
+  address          String?
+  latitude         Decimal?        @db.Decimal(9, 6)
+  longitude        Decimal?        @db.Decimal(9, 6)
+
+  status           CustomerStatus  @default(PENDING_KYC)
+  walletBalance    Decimal         @default(0) @db.Decimal(12, 2)
+
+  notes            CustomerNote[]
+  kycDocuments     KycDocument[]
+  devices          Device[]
+  subscriptions    Subscription[]
+  payments         Payment[]
+  invoices         Invoice[]
+  sessions         Session[]
+  notifications    Notification[]
+
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([tenantId, status])
+  @@index([tenantId, phone])
+  @@map("customers")
+}
+
+model CustomerNote {
+  id         String   @id @default(uuid())
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  authorId   String?
+  note       String
+  createdAt  DateTime @default(now())
+
+  @@map("customer_notes")
+}
+
+model KycDocument {
+  id         String   @id @default(uuid())
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  docType    IdentityDocType
+  fileUrl    String
+  verified   Boolean  @default(false)
+  uploadedAt DateTime @default(now())
+
+  @@map("kyc_documents")
+}
+
+/// MAC-bound devices per customer, enforcing device-limit-per-account.
+model Device {
+  id          String   @id @default(uuid())
+  customerId  String
+  customer    Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  macAddress  String
+  label       String?
+  isPrimary   Boolean  @default(false)
+  lastSeenAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  @@unique([customerId, macAddress])
+  @@map("devices")
+}
+
+// --------------------------------------------------------------------------
+// Packages
+// --------------------------------------------------------------------------
+
+model Package {
+  id               String          @id @default(uuid())
+  tenantId         String
+  tenant           Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  name             String
+  description      String?
+  type             PackageType
+  authMode         PackageAuthMode @default(HOTSPOT)
+
+  price            Decimal         @db.Decimal(10, 2)
+  validityMinutes  Int?            // for time-based packages
+  dataCapMb        Int?            // for data-based packages
+  isUnlimited      Boolean         @default(false)
+
+  downloadSpeedKbps Int?
+  uploadSpeedKbps   Int?
+  burstDownloadKbps Int?
+  burstUploadKbps   Int?
+  fupThresholdMb    Int?           // fair usage policy soft cap
+  fupThrottleKbps   Int?           // speed after FUP threshold reached
+
+  deviceLimit      Int             @default(1)
+  isActive         Boolean         @default(true)
+  sortOrder        Int             @default(0)
+
+  subscriptions    Subscription[]
+  vouchers         Voucher[]
+
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([tenantId, isActive])
+  @@map("packages")
+}
+
+model Subscription {
+  id            String    @id @default(uuid())
+  customerId    String
+  customer      Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  packageId     String
+  package       Package   @relation(fields: [packageId], references: [id])
+
+  startedAt     DateTime  @default(now())
+  expiresAt     DateTime?
+  dataUsedMb    Int       @default(0)
+  isActive      Boolean   @default(true)
+  autoRenew     Boolean   @default(false)
+
+  sessions      Session[]
+  payment       Payment?  @relation(fields: [paymentId], references: [id])
+  paymentId     String?
+
+  createdAt     DateTime  @default(now())
+
+  @@index([customerId, isActive])
+  @@map("subscriptions")
+}
+
+// --------------------------------------------------------------------------
+// Vouchers
+// --------------------------------------------------------------------------
+
+model Voucher {
+  id           String        @id @default(uuid())
+  tenantId     String
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  packageId    String
+  package      Package       @relation(fields: [packageId], references: [id])
+
+  code         String        @unique
+  batchId      String?
+  status       VoucherStatus @default(UNUSED)
+  usedByPhone  String?
+  usedAt       DateTime?
+  expiresAt    DateTime?
+
+  createdAt    DateTime      @default(now())
+
+  @@index([tenantId, status])
+  @@map("vouchers")
+}
+
+// --------------------------------------------------------------------------
+// Sessions (active/historical connections)
+// --------------------------------------------------------------------------
+
+model Session {
+  id             String        @id @default(uuid())
+  customerId     String
+  customer       Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  subscriptionId String?
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id])
+  routerId       String
+  router         Router        @relation(fields: [routerId], references: [id])
+
+  macAddress     String?
+  ipAddress      String?
+  loginMethod    LoginMethod   @default(USERNAME_PASSWORD)
+  status         SessionStatus @default(ACTIVE)
+
+  bytesIn        BigInt        @default(0)
+  bytesOut       BigInt        @default(0)
+
+  startedAt      DateTime      @default(now())
+  endedAt        DateTime?
+
+  @@index([customerId, status])
+  @@index([routerId, status])
+  @@map("sessions")
+}
+
+// --------------------------------------------------------------------------
+// Routers / Network
+// --------------------------------------------------------------------------
+
+model Router {
+  id             String       @id @default(uuid())
+  tenantId       String
+  tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId       String?
+  branch         Branch?      @relation(fields: [branchId], references: [id])
+
+  name           String
+  vendor         RouterVendor @default(MIKROTIK)
+  host           String       // IP or hostname
+  apiPort        Int          @default(8728)
+  apiUsername    String
+  apiPasswordEnc String
+  useTls         Boolean      @default(false)
+
+  vlanId         Int?
+  status         RouterStatus @default(UNKNOWN)
+  lastSeenAt     DateTime?
+
+  sessions       Session[]
+  maintenanceLogs RouterMaintenanceLog[]
+
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([tenantId, status])
+  @@map("routers")
+}
+
+model RouterMaintenanceLog {
+  id           String   @id @default(uuid())
+  routerId     String
+  router       Router   @relation(fields: [routerId], references: [id], onDelete: Cascade)
+  technicianId String
+  technician   User     @relation(fields: [technicianId], references: [id])
+  summary      String
+  resolvedAt   DateTime?
+  createdAt    DateTime @default(now())
+
+  @@map("router_maintenance_logs")
+}
+
+// --------------------------------------------------------------------------
+// Payments / Billing
+// --------------------------------------------------------------------------
+
+model Payment {
+  id                String        @id @default(uuid())
+  tenantId          String
+  tenant            Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customerId        String?
+  customer          Customer?     @relation(fields: [customerId], references: [id])
+
+  method            PaymentMethod
+  status            PaymentStatus @default(PENDING)
+  amount            Decimal       @db.Decimal(10, 2)
+  currency          String        @default("KES")
+
+  // M-Pesa specific
+  mpesaCheckoutRequestId String?  @unique
+  mpesaMerchantRequestId String?
+  mpesaReceiptNumber     String?  @unique
+  mpesaPhoneNumber       String?
+  mpesaResultCode        Int?
+  mpesaResultDesc        String?
+
+  // Generic external reference (Airtel, bank, till, etc.)
+  externalReference String?
+  narration         String?
+  approvedById      String?       // for manual/cash approvals (Cashier user id)
+
+  retryCount        Int           @default(0)
+
+  subscriptions     Subscription[]
+  invoice           Invoice?      @relation(fields: [invoiceId], references: [id])
+  invoiceId         String?
+
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([tenantId, status])
+  @@index([tenantId, method])
+  @@map("payments")
+}
+
+model Invoice {
+  id            String        @id @default(uuid())
+  tenantId      String
+  tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customerId    String
+  customer      Customer      @relation(fields: [customerId], references: [id])
+
+  invoiceNumber String        @unique
+  status        InvoiceStatus @default(DRAFT)
+  subtotal      Decimal       @db.Decimal(10, 2)
+  taxAmount     Decimal       @default(0) @db.Decimal(10, 2)
+  discountAmount Decimal      @default(0) @db.Decimal(10, 2)
+  total         Decimal       @db.Decimal(10, 2)
+  dueDate       DateTime?
+  pdfUrl        String?
+
+  payments      Payment[]
+
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@map("invoices")
+}
+
+model PromoCode {
+  id            String       @id @default(uuid())
+  tenantId      String
+  tenant        Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  code          String       @unique
+  discountType  DiscountType
+  discountValue Decimal      @db.Decimal(10, 2)
+  maxUses       Int?
+  usedCount     Int          @default(0)
+  validFrom     DateTime?
+  validUntil    DateTime?
+  isActive      Boolean      @default(true)
+
+  createdAt     DateTime     @default(now())
+
+  @@map("promo_codes")
+}
+
+// --------------------------------------------------------------------------
+// Notifications
+// --------------------------------------------------------------------------
+
+model Notification {
+  id         String              @id @default(uuid())
+  tenantId   String
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customerId String?
+  customer   Customer?           @relation(fields: [customerId], references: [id])
+
+  channel    NotificationChannel
+  status     NotificationStatus  @default(QUEUED)
+  recipient  String
+  subject    String?
+  message    String
+  templateKey String?
+
+  sentAt     DateTime?
+  createdAt  DateTime            @default(now())
+
+  @@index([tenantId, status])
+  @@map("notifications")
+}
+
+// --------------------------------------------------------------------------
+// Audit / Activity
+// --------------------------------------------------------------------------
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  tenantId   String?
+  tenant     Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+
+  action     String   // e.g. "customer.create", "payment.approve"
+  entityType String?
+  entityId   String?
+  ipAddress  String?
+  metadata   Json?
+
+  createdAt  DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+model WebhookLog {
+  id         String   @id @default(uuid())
+  tenantId   String?
+  tenant     Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  source     String   // "mpesa" | "airtel" | "mikrotik"
+  payload    Json
+  processed  Boolean  @default(false)
+  error      String?
+  createdAt  DateTime @default(now())
+
+  @@map("webhook_logs")
+}

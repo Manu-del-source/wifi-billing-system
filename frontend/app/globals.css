@@ -1,0 +1,76 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --scrollbar-thumb: rgba(148, 163, 184, 0.3);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  @apply bg-mist-50 text-ink-900 dark:bg-ink-900 dark:text-mist-50 font-body antialiased;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+h1, h2, h3, h4, h5 {
+  @apply font-display;
+}
+
+/* Glass panel — the recurring card surface across dashboards. */
+.glass-card {
+  @apply rounded-xl2 border backdrop-blur-xl shadow-glass;
+  background: rgba(255, 255, 255, 0.65);
+  border-color: rgba(223, 228, 238, 0.7);
+}
+.dark .glass-card {
+  background: rgba(17, 23, 38, 0.55);
+  border-color: rgba(40, 50, 74, 0.6);
+}
+
+.glass-panel-strong {
+  @apply rounded-xl2 border backdrop-blur-2xl;
+  background: rgba(255, 255, 255, 0.8);
+  border-color: rgba(223, 228, 238, 0.8);
+}
+.dark .glass-panel-strong {
+  background: rgba(10, 14, 26, 0.72);
+  border-color: rgba(40, 50, 74, 0.7);
+}
+
+/* Focus states — always visible for keyboard navigation. */
+:focus-visible {
+  outline: 2px solid #05c7a6;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Signal pulse — the product's signature motif, used sparingly. */
+.signal-dot {
+  @apply relative inline-flex h-2.5 w-2.5 rounded-full bg-signal-500;
+}
+.signal-dot::before {
+  content: "";
+  @apply absolute inset-0 rounded-full bg-signal-500 animate-pulse-ring;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* Tabular figures for money/data columns so decimals align in tables. */
+.tabular {
+  font-variant-numeric: tabular-nums;
+  @apply font-mono;
+}
