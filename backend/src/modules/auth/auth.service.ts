@@ -2,10 +2,10 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import speakeasy from "speakeasy";
-import { prisma } from "@/config/prisma";
-import { env } from "@/config/env";
-import { ApiError } from "@/utils/apiError";
-import { AuthTokenPayload } from "@/middleware/auth";
+import { prisma } from "../../config/prisma";
+import { env } from "../../config/env";
+import { ApiError } from "../../utils/apiError";
+import { AuthTokenPayload } from "../../middleware/auth";
 
 const REFRESH_TOKEN_DAYS = 30;
 

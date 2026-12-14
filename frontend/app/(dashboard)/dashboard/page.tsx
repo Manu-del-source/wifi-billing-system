@@ -13,57 +13,45 @@ import { formatKes } from "@/lib/utils";
 interface SalesPoint { date: string; revenue: number; count: number }
 interface PackagePop { name: string; count: number; revenue: number }
 
-const FALLBACK_SALES: SalesPoint[] = Array.from({ length: 14 }).map((_, i) => ({
-  date: `Day ${i + 1}`,
-  revenue: Math.round(8000 + Math.sin(i / 2) * 3000 + i * 400),
-  count: Math.round(30 + Math.sin(i / 3) * 10 + i),
-}));
-
-const FALLBACK_PACKAGES: PackagePop[] = [
-  { name: "Daily Unlimited", count: 420, revenue: 21000 },
-  { name: "Monthly Unlimited", count: 180, revenue: 270000 },
-  { name: "1 Hour Hotspot", count: 950, revenue: 9500 },
-  { name: "Night Bundle", count: 260, revenue: 5200 },
-];
-
 const PIE_COLORS = ["#05C7A6", "#6366F1", "#F5A623", "#5FE3C9"];
 
 export default function DashboardOverviewPage() {
-  const [sales, setSales] = useState<SalesPoint[]>(FALLBACK_SALES);
-  const [packages, setPackages] = useState<PackagePop[]>(FALLBACK_PACKAGES);
-  const [activeUsers, setActiveUsers] = useState({ activeSessions: 342, activeSubscriptions: 1284 });
-  const [totalRevenue, setTotalRevenue] = useState(186400);
+  const [sales, setSales] = useState<SalesPoint[]>([]);
+  const [packages, setPackages] = useState<PackagePop[]>([]);
+  const [activeUsers, setActiveUsers] = useState({ activeSessions: 0, activeSubscriptions: 0, pppoe: 0, hotspot: 0 });
+  const [totalRevenue, setTotalRevenue] = useState(0);
 
+  const [error,setError]=useState("");
   useEffect(() => {
     api
       .get("/reports/sales?range=30d")
       .then(({ data }) => {
-        setSales(data.data.series.length ? data.data.series : FALLBACK_SALES);
-        setTotalRevenue(data.data.totalRevenue || totalRevenue);
+        setSales(data.data.series);
+        setTotalRevenue(data.data.totalRevenue ?? 0);
       })
-      .catch(() => undefined);
+      .catch(() => setError("Unable to load all live metrics."));
 
     api
       .get("/reports/package-popularity?range=30d")
-      .then(({ data }) => setPackages(data.data.length ? data.data : FALLBACK_PACKAGES))
-      .catch(() => undefined);
+      .then(({ data }) => setPackages(data.data))
+      .catch(() => setError("Unable to load all live metrics."));
 
     api
       .get("/reports/active-users")
       .then(({ data }) => setActiveUsers(data.data))
-      .catch(() => undefined);
+      .catch(() => setError("Unable to load all live metrics."));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
     <>
       <Topbar title="Overview" />
-      <main className="space-y-6 p-6">
+      <main className="space-y-6 p-6">{error&&<p role="alert" className="text-danger text-sm">{error}</p>}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard label="Revenue (30d)" value={formatKes(totalRevenue)} delta="+12.4% vs prior period" deltaTone="up" icon={Wallet} accent="signal" />
-          <StatCard label="Online now" value={activeUsers.activeSessions.toLocaleString()} delta="across all routers" icon={Wifi} accent="indigo" />
-          <StatCard label="Active subscriptions" value={activeUsers.activeSubscriptions.toLocaleString()} delta="+4.1% this week" deltaTone="up" icon={Users} accent="amber" />
-          <StatCard label="Avg. session length" value="47 min" delta="stable" icon={Activity} accent="signal" />
+          <StatCard label="Revenue (30d)" value={formatKes(totalRevenue)} delta="Verified payments" icon={Wallet} accent="signal" />
+          <StatCard label="Enabled PPPoE" value={activeUsers.pppoe.toLocaleString()} delta="Last successful router sync" icon={Wifi} accent="indigo" />
+          <StatCard label="Active subscriptions" value={activeUsers.activeSubscriptions.toLocaleString()} delta="Unexpired" icon={Users} accent="amber" />
+          <StatCard label="Enabled hotspot" value={activeUsers.hotspot.toLocaleString()} delta="Last successful router sync" icon={Activity} accent="signal" />
         </div>
 
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
@@ -137,15 +125,17 @@ export default function DashboardOverviewPage() {
 }
 
 function RecentPaymentsTable() {
+  const [error,setError]=useState("");
   const [rows, setRows] = useState<Array<{ id: string; customer?: { fullName: string }; amount: string; method: string; status: string; createdAt: string }>>([]);
 
   useEffect(() => {
     api
       .get("/payments?pageSize=8")
       .then(({ data }) => setRows(data.data))
-      .catch(() => undefined);
+      .catch(() => setError("Unable to load all live metrics."));
   }, []);
 
+  if (error) return <p role="alert" className="text-danger text-sm">{error}</p>;
   if (!rows.length) {
     return <p className="py-8 text-center text-sm text-ink-600/60 dark:text-mist-200/50">No transactions yet — payments will appear here in real time.</p>;
   }

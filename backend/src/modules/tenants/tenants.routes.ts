@@ -1,9 +1,9 @@
 import { Router } from "express";
 import { z } from "zod";
-import { prisma } from "@/config/prisma";
-import { asyncHandler, ApiError } from "@/utils/apiError";
-import { requireAuth, requireRole } from "@/middleware/auth";
-import { recordAudit } from "@/middleware/auditLog";
+import { prisma } from "../../config/prisma";
+import { asyncHandler, ApiError } from "../../utils/apiError";
+import { requireAuth, requireRole } from "../../middleware/auth";
+import { recordAudit } from "../../middleware/auditLog";
 
 export const tenantsRouter = Router();
 tenantsRouter.use(requireAuth, requireRole("SUPER_ADMIN"));

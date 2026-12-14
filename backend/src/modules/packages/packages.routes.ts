@@ -1,10 +1,10 @@
 import { Router } from "express";
 import { z } from "zod";
 import { PackageAuthMode, PackageType } from "@prisma/client";
-import { prisma } from "@/config/prisma";
-import { asyncHandler, ApiError } from "@/utils/apiError";
-import { requireAuth, requireRole, scopeToTenant } from "@/middleware/auth";
-import { recordAudit } from "@/middleware/auditLog";
+import { prisma } from "../../config/prisma";
+import { asyncHandler, ApiError } from "../../utils/apiError";
+import { requireAuth, requireRole, scopeToTenant } from "../../middleware/auth";
+import { recordAudit } from "../../middleware/auditLog";
 
 export const packagesRouter = Router();
 packagesRouter.use(requireAuth);
@@ -69,6 +69,10 @@ packagesRouter.patch(
     if (!existing) throw ApiError.notFound("Package not found");
 
     const body = packageSchema.partial().parse(req.body);
+    if (Object.keys(body).some(key => !["name", "description", "sortOrder"].includes(key)) &&
+      await prisma.accessAccount.count({where: {packageId: existing.id}})) {
+      throw ApiError.conflict("This package has subscriber accounts. Create a new package instead of changing existing billing terms.");
+    }
     const pkg = await prisma.package.update({ where: { id: existing.id }, data: body });
     await recordAudit(req, { action: "package.update", entityType: "Package", entityId: pkg.id });
     res.json({ data: pkg });

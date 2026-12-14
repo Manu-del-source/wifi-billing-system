@@ -56,3 +56,13 @@ export const env = {
 
   encryptionKey: required("ENCRYPTION_KEY", "dev_32_byte_encryption_key_change"),
 };
+
+if (env.nodeEnv === "production") {
+  for (const name of ["DATABASE_URL", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "ENCRYPTION_KEY"]) {
+    const value = process.env[name];
+    if (!value || (name !== "DATABASE_URL" && (value.length < 32 || value.startsWith("dev_") || value.startsWith("change_me")))) {
+      throw new Error(`Production requires a strong explicit ${name}`);
+    }
+  }
+  if (env.jwt.accessSecret === env.jwt.refreshSecret) throw new Error("Access and refresh secrets must differ");
+}

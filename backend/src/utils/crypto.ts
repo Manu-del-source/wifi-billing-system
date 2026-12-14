@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { env } from "@/config/env";
+import { env } from "../config/env";
 
 const ALGORITHM = "aes-256-gcm";
 

@@ -1,122 +1,58 @@
 "use client";
-
 import { useEffect, useState } from "react";
-import { Smartphone, CheckCircle2, RotateCcw } from "lucide-react";
 import { Topbar } from "@/components/layout/topbar";
-import { Card, Button, Input, Badge } from "@/components/ui/core";
+import { Card, Button, Input, Select, Badge } from "@/components/ui/core";
 import { api } from "@/lib/api";
 import { formatKes, formatDate } from "@/lib/utils";
-
-interface Payment {
-  id: string;
-  customer?: { fullName: string };
-  amount: string | number;
-  method: string;
-  status: string;
-  createdAt: string;
-}
-
-const SAMPLE: Payment[] = [
-  { id: "1", customer: { fullName: "Grace Wanjiru" }, amount: 50, method: "MPESA_STK", status: "COMPLETED", createdAt: new Date().toISOString() },
-  { id: "2", customer: { fullName: "Kevin Otieno" }, amount: 1500, method: "MPESA_STK", status: "PENDING", createdAt: new Date().toISOString() },
-  { id: "3", customer: { fullName: "Fatuma Ali" }, amount: 250, method: "CASH", status: "PENDING", createdAt: new Date().toISOString() },
-];
-
-const STATUS_TONE: Record<string, "success" | "warning" | "danger" | "neutral"> = {
-  COMPLETED: "success",
-  PENDING: "warning",
-  FAILED: "danger",
-  REVERSED: "danger",
-  REFUNDED: "neutral",
-  PROCESSING: "warning",
-};
+type Account = {id: string; mode: string; customer: {fullName: string}; username: string; package: {name: string; price: string}};
+type Payment = {id: string; customer?: {fullName: string}; accessAccount?: {mode: string; username: string}; amount: string; method: string; status: string; createdAt: string};
+const errorMessage = (e: unknown) => (e as {response?: {data?: {error?: string}}})?.response?.data?.error || "Request failed. Try again.";
 
 export default function PaymentsPage() {
-  const [payments, setPayments] = useState<Payment[]>(SAMPLE);
-  const [stkForm, setStkForm] = useState({ customerId: "", packageId: "", phone: "" });
-  const [sending, setSending] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [form, setForm] = useState({accountId: "", method: "MPESA_STK", phone: "", narration: ""});
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const refresh = async () => {const {data} = await api.get("/payments"); setPayments(data.data);};
   useEffect(() => {
-    api.get("/payments").then(({ data }) => setPayments(data.data.length ? data.data : SAMPLE)).catch(() => undefined);
+    refresh().catch(e => setError(errorMessage(e)));
+    api.get("/access").then(({data}) => setAccounts(data.data)).catch(e => setError(errorMessage(e)));
+    const timer = setInterval(() => refresh().catch(e => setError(errorMessage(e))), 15000);
+    return () => clearInterval(timer);
   }, []);
-
-  const sendStk = async () => {
-    setSending(true);
-    setMessage(null);
+  const submit = async () => {
+    setBusy(true); setError(""); setMessage("");
     try {
-      const { data } = await api.post("/payments/mpesa/stk-push", stkForm);
-      setMessage(data.data.customerMessage ?? "STK push sent — awaiting customer confirmation.");
-    } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? "Failed to initiate STK push";
-      setMessage(msg);
-    } finally {
-      setSending(false);
-    }
+      if (form.method === "MPESA_STK") {
+        await api.post("/payments/mpesa/stk-push", {accountId: form.accountId, phone: form.phone});
+        setMessage("STK request sent. Payment must be verified by M-Pesa before access is enabled.");
+      } else {
+        await api.post("/payments/manual", {accountId: form.accountId, method: form.method, narration: form.narration});
+        setMessage("Payment recorded. An admin must approve it after confirming funds.");
+      }
+      await refresh();
+    } catch (e) {setError(errorMessage(e));} finally {setBusy(false);}
   };
-
   const approve = async (id: string) => {
-    await api.post(`/payments/${id}/approve`).catch(() => undefined);
-    setPayments((prev) => prev.map((p) => (p.id === id ? { ...p, status: "COMPLETED" } : p)));
+    if (!window.confirm("Approve this payment only after confirming the funds were received.")) return;
+    setBusy(true); setError(""); setMessage("");
+    try {await api.post(`/payments/${id}/approve`); setMessage("Payment approved. Router activation is queued."); await refresh();} catch (e) {setError(errorMessage(e));} finally {setBusy(false);}
   };
-
-  return (
-    <>
-      <Topbar title="Payments" />
-      <main className="space-y-6 p-6">
-        <Card>
-          <h3 className="mb-4 flex items-center gap-2 font-display text-sm font-semibold text-ink-900 dark:text-mist-50">
-            <Smartphone size={16} className="text-signal-500" /> Send M-Pesa STK Push
-          </h3>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-            <Input placeholder="Customer ID" value={stkForm.customerId} onChange={(e) => setStkForm({ ...stkForm, customerId: e.target.value })} />
-            <Input placeholder="Package ID" value={stkForm.packageId} onChange={(e) => setStkForm({ ...stkForm, packageId: e.target.value })} />
-            <Input placeholder="Phone (2547XXXXXXXX)" value={stkForm.phone} onChange={(e) => setStkForm({ ...stkForm, phone: e.target.value })} />
-            <Button onClick={sendStk} disabled={sending || !stkForm.phone}>{sending ? "Sending…" : "Send STK Push"}</Button>
-          </div>
-          {message && <p className="mt-3 text-sm text-ink-700 dark:text-mist-200/80">{message}</p>}
-        </Card>
-
-        <Card>
-          <h3 className="mb-4 font-display text-sm font-semibold text-ink-900 dark:text-mist-50">Transactions</h3>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="text-xs uppercase tracking-wide text-ink-600/60 dark:text-mist-200/50">
-                  <th className="pb-3 font-medium">Customer</th>
-                  <th className="pb-3 font-medium">Amount</th>
-                  <th className="pb-3 font-medium">Method</th>
-                  <th className="pb-3 font-medium">Status</th>
-                  <th className="pb-3 font-medium">Date</th>
-                  <th className="pb-3 font-medium">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-mist-200/70 dark:divide-ink-700/70">
-                {payments.map((p) => (
-                  <tr key={p.id}>
-                    <td className="py-3">{p.customer?.fullName ?? "—"}</td>
-                    <td className="py-3 tabular">{formatKes(p.amount)}</td>
-                    <td className="py-3">{p.method.replace("MPESA_", "M-Pesa ")}</td>
-                    <td className="py-3"><Badge tone={STATUS_TONE[p.status] ?? "neutral"}>{p.status}</Badge></td>
-                    <td className="py-3 text-ink-600/60 dark:text-mist-200/50">{formatDate(p.createdAt)}</td>
-                    <td className="py-3">
-                      {p.status === "PENDING" && (p.method === "CASH" || p.method === "BANK_TRANSFER" || p.method === "MANUAL") ? (
-                        <Button size="sm" variant="outline" onClick={() => approve(p.id)}>
-                          <CheckCircle2 size={14} /> Approve
-                        </Button>
-                      ) : p.status === "COMPLETED" ? (
-                        <Button size="sm" variant="ghost"><RotateCcw size={14} /> Refund</Button>
-                      ) : (
-                        <span className="text-xs text-ink-600/40">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      </main>
-    </>
-  );
+  const account = accounts.find(a => a.id === form.accountId);
+  return <><Topbar title="Payments" /><main className="space-y-5 p-4 sm:p-6">
+    <Card><h2 className="mb-4 font-display text-lg font-semibold">Bill or renew a connection</h2>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <label className="space-y-1 text-sm">Subscriber connection<Select value={form.accountId} className="w-full" onChange={e => setForm({...form, accountId:e.target.value})}><option value="">Select connection</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.customer.fullName} · {a.mode} · {a.username}</option>)}</Select></label>
+        <label className="space-y-1 text-sm">Method<Select className="w-full" value={form.method} onChange={e => setForm({...form, method:e.target.value})}><option value="MPESA_STK">M-Pesa STK</option><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank transfer</option><option value="MANUAL">Manual</option></Select></label>
+        {form.method === "MPESA_STK" ? <label className="space-y-1 text-sm">Phone number<Input value={form.phone} placeholder="07XX XXX XXX" onChange={e=>setForm({...form, phone:e.target.value})}/></label> : <label className="space-y-1 text-sm">Reference / note<Input value={form.narration} onChange={e=>setForm({...form, narration:e.target.value})}/></label>}
+        <div className="flex items-end"><Button className="w-full" disabled={busy || !account || (form.method === "MPESA_STK" && !form.phone)} onClick={submit}>{busy ? "Please wait…" : form.method === "MPESA_STK" ? "Send STK push" : "Record payment"}</Button></div>
+      </div>
+      {account && <p className="mt-3 text-sm">{account.package.name} · <strong>{formatKes(account.package.price)}</strong></p>}
+      {message && <p role="status" className="mt-3 text-sm text-signal-600 dark:text-signal-300">{message}</p>}
+      {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
+    </Card>
+    <Card><h2 className="mb-4 font-display text-lg font-semibold">Transactions</h2><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="text-xs opacity-60"><th className="pb-3">Customer</th><th>Amount</th><th>Method</th><th>Status</th><th>Date</th><th>Action</th></tr></thead><tbody>{payments.map(p=><tr key={p.id} className="border-t border-mist-200 dark:border-ink-700"><td className="py-3">{p.customer?.fullName || "—"}<p className="text-xs opacity-70">{p.accessAccount?.mode}</p></td><td>{formatKes(p.amount)}</td><td>{p.method}</td><td><Badge tone={p.status==="COMPLETED"?"success":p.status==="FAILED"?"danger":"warning"}>{p.status}</Badge></td><td>{formatDate(p.createdAt)}</td><td>{p.status==="PENDING" && ["CASH","BANK_TRANSFER","MANUAL"].includes(p.method) && <Button disabled={busy} size="sm" variant="outline" onClick={()=>approve(p.id)}>Approve</Button>}</td></tr>)}</tbody></table>{!payments.length && <p className="py-8 text-center text-sm opacity-60">No transactions yet.</p>}</div></Card>
+  </main></>;
 }

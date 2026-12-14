@@ -8,3 +8,5 @@ logs/
 .env.local
 !.env.example
 .DS_Store
+
+*.tsbuildinfo

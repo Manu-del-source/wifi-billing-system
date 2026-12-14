@@ -1,11 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
 import { RouterVendor } from "@prisma/client";
-import { prisma } from "@/config/prisma";
-import { asyncHandler, ApiError } from "@/utils/apiError";
-import { requireAuth, requireRole, scopeToTenant } from "@/middleware/auth";
-import { recordAudit } from "@/middleware/auditLog";
-import { encryptSecret } from "@/utils/crypto";
+import { prisma } from "../../config/prisma";
+import { asyncHandler, ApiError } from "../../utils/apiError";
+import { requireAuth, requireRole, scopeToTenant } from "../../middleware/auth";
+import { recordAudit } from "../../middleware/auditLog";
+import { encryptSecret } from "../../utils/crypto";
 import * as mikrotik from "./mikrotik.service";
 
 export const routersRouter = Router();
@@ -15,12 +15,19 @@ const routerSchema = z.object({
   name: z.string().min(2),
   vendor: z.nativeEnum(RouterVendor).default("MIKROTIK"),
   host: z.string().min(3),
-  apiPort: z.number().int().default(8728),
+  apiPort: z.number().int().min(1).max(65535).default(8728),
   apiUsername: z.string().min(1),
   apiPassword: z.string().min(1),
   useTls: z.boolean().default(false),
   branchId: z.string().uuid().optional(),
   vlanId: z.number().int().optional(),
+  pppLocalAddress: z.string().ip({version: "v4"}).optional(),
+  pppRemotePool: z.string().min(1).max(64).optional(),
+  hotspotServer: z.string().min(1).max(64).optional(),
+  hotspotLoginUrl: z.string().url().refine(value => {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash;
+  }, "Use the router's trusted HTTPS login URL").optional(),
 });
 
 routersRouter.get(
@@ -32,7 +39,7 @@ routersRouter.get(
       where: tenantId ? { tenantId } : {},
       select: {
         id: true, name: true, vendor: true, host: true, apiPort: true, status: true,
-        lastSeenAt: true, branchId: true, vlanId: true, createdAt: true,
+        lastSeenAt: true, branchId: true, vlanId: true, createdAt: true, useTls: true, pppLocalAddress: true, pppRemotePool: true, hotspotServer: true, hotspotLoginUrl: true,
         // apiPasswordEnc intentionally excluded from responses
       },
       orderBy: { createdAt: "desc" },
@@ -61,12 +68,25 @@ routersRouter.post(
         useTls: body.useTls,
         branchId: body.branchId,
         vlanId: body.vlanId,
+        pppLocalAddress: body.pppLocalAddress,
+        pppRemotePool: body.pppRemotePool,
+        hotspotServer: body.hotspotServer,
+        hotspotLoginUrl: body.hotspotLoginUrl,
       },
     });
     await recordAudit(req, { action: "router.create", entityType: "Router", entityId: router.id });
     res.status(201).json({ data: { ...router, apiPasswordEnc: undefined } });
   })
 );
+
+routersRouter.patch("/:id/access-settings", requireRole("SUPER_ADMIN", "ADMIN"), asyncHandler(async (req, res) => {
+  const tenantId = scopeToTenant(req);
+  const settings = routerSchema.pick({pppLocalAddress: true, pppRemotePool: true, hotspotServer: true, hotspotLoginUrl: true}).parse(req.body);
+  const result = await prisma.router.updateMany({where: {id: req.params.id, ...(tenantId ? {tenantId} : {})}, data: settings});
+  if (!result.count) throw ApiError.notFound("Router not found");
+  await prisma.accessAccount.updateMany({where: {routerId: req.params.id}, data: {nextSyncAt: new Date()}});
+  res.json({success: true});
+}));
 
 routersRouter.post(
   "/:id/test-connection",
@@ -94,8 +114,8 @@ routersRouter.get(
     if (!router) throw ApiError.notFound("Router not found");
 
     const [hotspot, pppoe] = await Promise.all([
-      mikrotik.getActiveHotspotUsers(router).catch(() => []),
-      mikrotik.getActivePppoeSessions(router).catch(() => []),
+      mikrotik.getActiveHotspotUsers(router),
+      mikrotik.getActivePppoeSessions(router),
     ]);
     res.json({ data: { hotspot, pppoe } });
   })
@@ -124,6 +144,8 @@ routersRouter.post(
       .object({ summary: z.string().min(1), resolvedAt: z.string().datetime().optional() })
       .parse(req.body);
 
+    const tenantId = scopeToTenant(req);
+    if (!await prisma.router.findFirst({where: {id: req.params.id, ...(tenantId ? {tenantId} : {})}})) throw ApiError.notFound("Router not found");
     const log = await prisma.routerMaintenanceLog.create({
       data: {
         routerId: req.params.id,

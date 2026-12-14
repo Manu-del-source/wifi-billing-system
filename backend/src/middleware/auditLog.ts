@@ -1,5 +1,5 @@
 import { Request } from "express";
-import { prisma } from "@/config/prisma";
+import { prisma } from "../config/prisma";
 
 interface AuditParams {
   action: string;

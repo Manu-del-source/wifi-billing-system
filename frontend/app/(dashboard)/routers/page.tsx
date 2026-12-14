@@ -1,112 +1,51 @@
 "use client";
-
 import { useEffect, useState } from "react";
-import { Router as RouterIcon, Wifi, WifiOff, Plus, RefreshCw } from "lucide-react";
 import { Topbar } from "@/components/layout/topbar";
 import { Card, Button, Input, Badge } from "@/components/ui/core";
 import { api } from "@/lib/api";
-
-interface RouterDevice {
-  id: string;
-  name: string;
-  vendor: string;
-  host: string;
-  status: string;
-  lastSeenAt?: string;
-}
-
-const SAMPLE: RouterDevice[] = [
-  { id: "1", name: "Eldoret Estate — Block A", vendor: "MIKROTIK", host: "10.10.0.1", status: "ONLINE" },
-  { id: "2", name: "Eldoret Estate — Block B", vendor: "MIKROTIK", host: "10.10.0.2", status: "OFFLINE" },
-  { id: "3", name: "Cyber Café Main", vendor: "MIKROTIK", host: "10.20.0.1", status: "ONLINE" },
-];
+type Settings = {pppLocalAddress: string; pppRemotePool: string; hotspotServer: string; hotspotLoginUrl: string};
+type RouterDevice = {id: string; name: string; host: string; status:string; useTls:boolean} & Partial<Settings>;
+const blank: Settings = {pppLocalAddress:"", pppRemotePool:"", hotspotServer:"", hotspotLoginUrl:""};
+const err = (e: unknown) => (e as {response?: {data?: {error?: string}}})?.response?.data?.error || "Request failed.";
+type Session = { ".id": string; name?: string; user?: string; address?: string; uptime?: string };
 
 export default function RoutersPage() {
-  const [routers, setRouters] = useState<RouterDevice[]>(SAMPLE);
-  const [testing, setTesting] = useState<string | null>(null);
-  const [showForm, setShowForm] = useState(false);
-
-  useEffect(() => {
-    api.get("/routers").then(({ data }) => setRouters(data.data.length ? data.data : SAMPLE)).catch(() => undefined);
-  }, []);
-
-  const testConnection = async (id: string) => {
-    setTesting(id);
-    try {
-      const { data } = await api.post(`/routers/${id}/test-connection`);
-      setRouters((prev) => prev.map((r) => (r.id === id ? { ...r, status: data.data.ok ? "ONLINE" : "OFFLINE" } : r)));
-    } finally {
-      setTesting(null);
-    }
-  };
-
-  return (
-    <>
-      <Topbar title="Routers & Network" />
-      <main className="space-y-6 p-6">
-        <div className="flex justify-end">
-          <Button onClick={() => setShowForm((v) => !v)}><Plus size={16} /> Add router</Button>
-        </div>
-        {showForm && <NewRouterForm onClose={() => setShowForm(false)} onAdded={(r) => setRouters((prev) => [r, ...prev])} />}
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {routers.map((r) => (
-            <Card key={r.id}>
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-3">
-                  <div className={`rounded-lg p-2 ${r.status === "ONLINE" ? "bg-signal-500/10 text-signal-500" : "bg-danger/10 text-danger"}`}>
-                    <RouterIcon size={18} />
-                  </div>
-                  <div>
-                    <p className="font-medium text-ink-900 dark:text-mist-50">{r.name}</p>
-                    <p className="font-mono text-xs text-ink-600/60 dark:text-mist-200/50">{r.host}</p>
-                  </div>
-                </div>
-                <Badge tone={r.status === "ONLINE" ? "success" : "danger"}>
-                  {r.status === "ONLINE" ? <Wifi size={12} className="mr-1 inline" /> : <WifiOff size={12} className="mr-1 inline" />}
-                  {r.status}
-                </Badge>
-              </div>
-              <Button size="sm" variant="outline" className="mt-4 w-full" onClick={() => testConnection(r.id)} disabled={testing === r.id}>
-                <RefreshCw size={14} className={testing === r.id ? "animate-spin" : ""} />
-                {testing === r.id ? "Testing…" : "Test connection"}
-              </Button>
-            </Card>
-          ))}
-        </div>
-      </main>
-    </>
-  );
+  const [routers,setRouters]=useState<RouterDevice[]>([]);
+  const [form,setForm]=useState({name:"",host:"",apiUsername:"",apiPassword:"",apiPort:"8729",useTls:true,...blank});
+  const [editing,setEditing]=useState<string|null>(null);
+  const [settings,setSettings]=useState<Settings>(blank);
+  const [adding,setAdding]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  const [sessions,setSessions]=useState<{id:string; hotspot:Session[]; pppoe:Session[]} | null>(null);
+  const refresh=async()=>{const {data}=await api.get("/routers");setRouters(data.data);};
+  useEffect(()=>{refresh().catch(e=>setError(err(e)));},[]);
+  const act=async(fn:()=>Promise<void>)=>{setBusy(true);setError("");setNotice("");try{await fn();}catch(e){setError(err(e));}finally{setBusy(false);}};
+  const optional=(s:Settings)=>Object.fromEntries(Object.entries(s).filter(([,v])=>v));
+  return <><Topbar title="Routers & Network"/><main className="space-y-5 p-4 sm:p-6">
+    <div className="flex justify-end"><Button onClick={()=>setAdding(v=>!v)}>Add MikroTik router</Button></div>
+    {error&&<p role="alert" className="text-danger">{error}</p>}{notice&&<p role="status" className="text-sm text-signal-600">{notice}</p>}
+    {adding&&<Card><h2 className="mb-4 font-display text-lg font-semibold">Router connection</h2>
+      <div className="grid gap-3 sm:grid-cols-2"><label className="text-sm">Name<Input value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label><label className="text-sm">Management hostname or IP<Input value={form.host} onChange={e=>setForm({...form,host:e.target.value})}/></label><label className="text-sm">API username<Input value={form.apiUsername} onChange={e=>setForm({...form,apiUsername:e.target.value})}/></label><label className="text-sm">API password<Input type="password" value={form.apiPassword} onChange={e=>setForm({...form,apiPassword:e.target.value})}/></label><label className="text-sm">API port<Input type="number" value={form.apiPort} onChange={e=>setForm({...form,apiPort:e.target.value})}/></label><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.useTls} onChange={e=>setForm({...form,useTls:e.target.checked,apiPort:e.target.checked?"8729":"8728"})}/> TLS certificate verification</label></div>
+      <SettingsFields value={form} onChange={s=>setForm({...form,...s})}/>
+      <Button className="mt-4" disabled={busy||!form.name||!form.host||!form.apiUsername||!form.apiPassword} onClick={()=>act(async()=>{const {pppLocalAddress,pppRemotePool,hotspotServer,hotspotLoginUrl,...base}=form; await api.post("/routers",{...base,apiPort:Number(form.apiPort),...optional({pppLocalAddress,pppRemotePool,hotspotServer,hotspotLoginUrl})});setAdding(false);setForm(v=>({...v,apiPassword:""}));await refresh();})}>Save router</Button>
+    </Card>}
+    {!routers.length&&<Card><p className="text-sm opacity-70">No routers configured. Add a MikroTik device to begin.</p></Card>}
+    <div className="grid gap-4 md:grid-cols-2">{routers.map(r=><Card key={r.id}><div className="flex justify-between gap-2"><div><h2 className="font-semibold">{r.name}</h2><p className="font-mono text-xs opacity-70">{r.host}</p></div><Badge tone={r.status==="ONLINE"?"success":"neutral"}>{r.status}</Badge></div>
+    <div className="mt-4 space-y-2 text-sm"><p>PPPoE: {r.pppLocalAddress&&r.pppRemotePool?"Configured":"Not configured"}</p><p>Hotspot: {r.hotspotServer&&r.hotspotLoginUrl?"Configured":"Not configured"}</p>{r.hotspotLoginUrl&&<a className="text-signal-600 underline dark:text-signal-300 break-all" href={`/hotspot/login?router=${r.id}`} target="_blank" rel="noreferrer">Open captive portal</a>}</div>
+    <div className="mt-4 flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>act(async()=>{const{data}=await api.post(`/routers/${r.id}/test-connection`);setNotice(data.data.ok?"Router connected successfully":"Router connection failed");await refresh();})}>Test connection</Button>
+    <Button size="sm" variant="outline" disabled={busy} onClick={()=>act(async()=>{const {data}=await api.get(`/routers/${r.id}/active-sessions`);setSessions({id:r.id,...data.data});})}>Live sessions</Button>
+    <Button size="sm" variant="outline" onClick={()=>{setEditing(r.id);setSettings({...blank,...Object.fromEntries(Object.keys(blank).map(k=>[k,r[k as keyof Settings]||""]))});}}>Access settings</Button></div>
+    {editing===r.id&&<><SettingsFields value={settings} onChange={setSettings}/><Button className="mt-3" disabled={busy} onClick={()=>act(async()=>{await api.patch(`/routers/${r.id}/access-settings`,optional(settings));setEditing(null);await refresh();})}>Save access settings</Button></>}
+    {sessions?.id===r.id&&<div className="mt-4 space-y-3">{(["pppoe","hotspot"] as const).map(type=><div key={type}><h3 className="font-medium">{type.toUpperCase()} ({sessions[type].length})</h3>{sessions[type].map(s=><div key={s[".id"]} className="flex items-center justify-between gap-2 py-1 text-xs"><span>{s.user||s.name} · {s.address} · {s.uptime}</span><Button size="sm" variant="outline" disabled={busy} onClick={()=>act(async()=>{await api.post(`/routers/${r.id}/disconnect-session/${encodeURIComponent(s[".id"])}?type=${type}`); const {data}=await api.get(`/routers/${r.id}/active-sessions`);setSessions({id:r.id,...data.data});})}>Disconnect</Button></div>)}</div>)}</div>}
+    </Card>)}</div></main></>;
 }
-
-function NewRouterForm({ onClose, onAdded }: { onClose: () => void; onAdded: (r: RouterDevice) => void }) {
-  const [form, setForm] = useState({ name: "", host: "", apiUsername: "admin", apiPassword: "" });
-  const [saving, setSaving] = useState(false);
-
-  const submit = async () => {
-    setSaving(true);
-    try {
-      const { data } = await api.post("/routers", { ...form, apiPort: 8728, vendor: "MIKROTIK" });
-      onAdded({ id: data.data.id, name: data.data.name, vendor: data.data.vendor, host: data.data.host, status: "UNKNOWN" });
-      onClose();
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Card>
-      <h3 className="mb-4 font-display text-sm font-semibold text-ink-900 dark:text-mist-50">Connect a MikroTik router</h3>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-        <Input placeholder="Router name / label" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <Input placeholder="Host / IP address" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} />
-        <Input placeholder="API username" value={form.apiUsername} onChange={(e) => setForm({ ...form, apiUsername: e.target.value })} />
-        <Input placeholder="API password" type="password" value={form.apiPassword} onChange={(e) => setForm({ ...form, apiPassword: e.target.value })} />
-      </div>
-      <div className="mt-4 flex justify-end gap-2">
-        <Button variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button onClick={submit} disabled={saving || !form.name || !form.host}>{saving ? "Connecting…" : "Add router"}</Button>
-      </div>
-    </Card>
-  );
+function SettingsFields({value,onChange}:{value:Settings;onChange:(s:Settings)=>void}){
+ return <div className="mt-4 grid gap-3 sm:grid-cols-2">
+  <label className="text-sm">PPPoE local IP<Input placeholder="10.10.0.1" value={value.pppLocalAddress} onChange={e=>onChange({...value,pppLocalAddress:e.target.value})}/></label>
+  <label className="text-sm">PPPoE remote IP pool name<Input placeholder="pppoe-pool" value={value.pppRemotePool} onChange={e=>onChange({...value,pppRemotePool:e.target.value})}/></label>
+  <label className="text-sm">Hotspot server name<Input placeholder="hotspot1" value={value.hotspotServer} onChange={e=>onChange({...value,hotspotServer:e.target.value})}/></label>
+  <label className="text-sm">Router HTTPS login URL<Input placeholder="https://login.example.com/login" value={value.hotspotLoginUrl} onChange={e=>onChange({...value,hotspotLoginUrl:e.target.value})}/></label>
+ </div>;
 }

@@ -4,6 +4,20 @@ import bcrypt from "bcryptjs";
 const prisma = new PrismaClient();
 
 async function main() {
+  if (process.env.NODE_ENV === "production") {
+    const email = process.env.ADMIN_EMAIL;
+    const password = process.env.ADMIN_PASSWORD;
+    if (!email || !password || password.length < 16) throw new Error("Set ADMIN_EMAIL and a unique ADMIN_PASSWORD of at least 16 characters");
+    const name = process.env.ISP_NAME;
+    const slug = process.env.ISP_SLUG;
+    const phone = process.env.ISP_CONTACT_PHONE;
+    if (!name || !slug || !/^[a-z0-9-]+$/.test(slug) || !phone) throw new Error("Set ISP_NAME, ISP_SLUG and ISP_CONTACT_PHONE");
+    const tenant = await prisma.tenant.upsert({where:{slug}, update:{}, create:{name,slug,status:"ACTIVE",contactEmail:email,contactPhone:phone}});
+    const user = await prisma.user.upsert({where:{email},update:{},create:{email,tenantId:tenant.id,fullName:"ISP administrator",role:"ADMIN",passwordHash:await bcrypt.hash(password,12)}});
+    if (user.tenantId !== tenant.id || user.role !== "ADMIN") throw new Error("Existing administrator belongs to a different tenant");
+    console.log("ISP administrator initialized. Tenant ID:", tenant.id);
+    return;
+  }
   console.log("Seeding database...");
 
   const superAdminPassword = await bcrypt.hash("ChangeMe123!", 12);
@@ -51,10 +65,10 @@ async function main() {
   });
 
   const packages = [
-    { name: "1 Hour Hotspot", type: "HOURLY" as const, price: 10, validityMinutes: 60, downloadSpeedKbps: 4096, uploadSpeedKbps: 2048, deviceLimit: 1 },
+    { name: "1 Hour Hotspot", type: "HOURLY" as const, price: 10, validityMinutes: 60, isUnlimited: true, downloadSpeedKbps: 4096, uploadSpeedKbps: 2048, deviceLimit: 1 },
     { name: "Daily Unlimited", type: "DAILY" as const, price: 50, validityMinutes: 1440, isUnlimited: true, downloadSpeedKbps: 8192, uploadSpeedKbps: 4096, deviceLimit: 2 },
     { name: "Weekly Bundle", type: "WEEKLY" as const, price: 250, validityMinutes: 10080, dataCapMb: 20000, downloadSpeedKbps: 10240, uploadSpeedKbps: 5120, deviceLimit: 2 },
-    { name: "Monthly Unlimited", type: "MONTHLY" as const, price: 1500, validityMinutes: 43200, isUnlimited: true, downloadSpeedKbps: 20480, uploadSpeedKbps: 10240, deviceLimit: 3 },
+    { name: "Monthly Unlimited", type: "MONTHLY" as const, price: 1500, validityMinutes: 43200, isUnlimited: true, downloadSpeedKbps: 20480, uploadSpeedKbps: 10240, deviceLimit: 1, authMode: "PPPOE" as const },
     { name: "Night Bundle (12am-6am)", type: "NIGHT_BUNDLE" as const, price: 20, validityMinutes: 360, isUnlimited: true, downloadSpeedKbps: 10240, uploadSpeedKbps: 5120, deviceLimit: 1 },
   ];
 

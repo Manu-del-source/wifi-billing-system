@@ -1,8 +1,8 @@
 import axios from "axios";
 import { NotificationChannel } from "@prisma/client";
-import { prisma } from "@/config/prisma";
-import { env } from "@/config/env";
-import { logger } from "@/utils/logger";
+import { prisma } from "../../config/prisma";
+import { env } from "../../config/env";
+import { logger } from "../../utils/logger";
 
 interface QueueNotificationParams {
   tenantId: string;
