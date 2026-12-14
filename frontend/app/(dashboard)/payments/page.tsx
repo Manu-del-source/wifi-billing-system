@@ -11,7 +11,7 @@ const errorMessage = (e: unknown) => (e as {response?: {data?: {error?: string}}
 export default function PaymentsPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
-  const [form, setForm] = useState({accountId: "", method: "MPESA_STK", phone: "", narration: ""});
+  const [form, setForm] = useState({accountId: "", method: "PAYSTACK", email: "", phone: "", narration: ""});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -25,7 +25,11 @@ export default function PaymentsPage() {
   const submit = async () => {
     setBusy(true); setError(""); setMessage("");
     try {
-      if (form.method === "MPESA_STK") {
+      if (form.method === "PAYSTACK") {
+        const {data} = await api.post("/payments/paystack/checkout", {accountId:form.accountId,email:form.email});
+        window.location.assign(data.data.authorizationUrl);
+        return;
+      } else if (form.method === "MPESA_STK") {
         await api.post("/payments/mpesa/stk-push", {accountId: form.accountId, phone: form.phone});
         setMessage("STK request sent. Payment must be verified by M-Pesa before access is enabled.");
       } else {
@@ -45,9 +49,9 @@ export default function PaymentsPage() {
     <Card><h2 className="mb-4 font-display text-lg font-semibold">Bill or renew a connection</h2>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="space-y-1 text-sm">Subscriber connection<Select value={form.accountId} className="w-full" onChange={e => setForm({...form, accountId:e.target.value})}><option value="">Select connection</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.customer.fullName} · {a.mode} · {a.username}</option>)}</Select></label>
-        <label className="space-y-1 text-sm">Method<Select className="w-full" value={form.method} onChange={e => setForm({...form, method:e.target.value})}><option value="MPESA_STK">M-Pesa STK</option><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank transfer</option><option value="MANUAL">Manual</option></Select></label>
-        {form.method === "MPESA_STK" ? <label className="space-y-1 text-sm">Phone number<Input value={form.phone} placeholder="07XX XXX XXX" onChange={e=>setForm({...form, phone:e.target.value})}/></label> : <label className="space-y-1 text-sm">Reference / note<Input value={form.narration} onChange={e=>setForm({...form, narration:e.target.value})}/></label>}
-        <div className="flex items-end"><Button className="w-full" disabled={busy || !account || (form.method === "MPESA_STK" && !form.phone)} onClick={submit}>{busy ? "Please wait…" : form.method === "MPESA_STK" ? "Send STK push" : "Record payment"}</Button></div>
+        <label className="space-y-1 text-sm">Method<Select className="w-full" value={form.method} onChange={e => setForm({...form, method:e.target.value})}><option value="PAYSTACK">Paystack checkout</option><option value="MPESA_STK">M-Pesa STK</option><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank transfer</option><option value="MANUAL">Manual</option></Select></label>
+        {form.method === "PAYSTACK" ? <label className="space-y-1 text-sm">Customer email<Input type="email" value={form.email} placeholder="name@example.com" onChange={e=>setForm({...form,email:e.target.value})}/></label> : form.method === "MPESA_STK" ? <label className="space-y-1 text-sm">Phone number<Input value={form.phone} placeholder="07XX XXX XXX" onChange={e=>setForm({...form, phone:e.target.value})}/></label> : <label className="space-y-1 text-sm">Reference / note<Input value={form.narration} onChange={e=>setForm({...form, narration:e.target.value})}/></label>}
+        <div className="flex items-end"><Button className="w-full" disabled={busy || !account || (form.method === "MPESA_STK" && !form.phone) || (form.method === "PAYSTACK" && !form.email)} onClick={submit}>{busy ? "Please wait…" : form.method === "PAYSTACK" ? "Open Paystack" : form.method === "MPESA_STK" ? "Send STK push" : "Record payment"}</Button></div>
       </div>
       {account && <p className="mt-3 text-sm">{account.package.name} · <strong>{formatKes(account.package.price)}</strong></p>}
       {message && <p role="status" className="mt-3 text-sm text-signal-600 dark:text-signal-300">{message}</p>}

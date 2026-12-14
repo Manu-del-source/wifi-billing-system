@@ -4,7 +4,7 @@ import { prisma } from "../../config/prisma";
 import { encryptSecret, decryptSecret } from "../../utils/crypto";
 import { ApiError } from "../../utils/apiError";
 import { validatePlan, extendExpiry, shouldEnable } from "./access.policy";
-import { provisionAccess } from "../routers/mikrotik.service";
+import { provisionAccess, isSimulatedRouter } from "../routers/mikrotik.service";
 import { logger } from "../../utils/logger";
 
 export const accountInclude = { customer: { include: {tenant: true} }, router: {include: {tenant: true}}, package: true } as const;
@@ -84,7 +84,7 @@ export async function reconcileDueAccounts() {
 }
 
 export function publicAccount(a: Prisma.AccessAccountGetPayload<{include: typeof accountInclude}>) {
-  return {id: a.id, username: a.username, mode: a.mode, customer: {id: a.customer.id, fullName: a.customer.fullName},
+  return {id: a.id, simulated:isSimulatedRouter(a.router.host), username: a.username, mode: a.mode, customer: {id: a.customer.id, fullName: a.customer.fullName},
     router: {id: a.router.id, name: a.router.name}, package: {id: a.package.id, name: a.package.name, price: a.package.price},
     expiresAt: a.expiresAt, suspended: a.suspended, enabledOnRouter: a.enabledOnRouter,
     eligible: shouldEnable(a, new Date()), lastSyncedAt: a.lastSyncedAt, syncError: a.syncError};

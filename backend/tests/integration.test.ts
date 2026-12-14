@@ -88,3 +88,53 @@ test("public voucher claim is single-use under race and cannot be redeemed on an
   const result=await status.json() as {data:{state:string;password?:string}};
   assert.equal(result.data.state,"PROVISIONING");assert.equal(result.data.password,undefined);
 });
+
+test("Paystack verifies mode, reference, currency and amount, then credits once; not manually approvable",async()=>{
+  process.env.PAYSTACK_MODE="test";process.env.PAYSTACK_SECRET_KEY="sk_test_fake";
+  process.env.PAYSTACK_TENANT_ID=tenantId;process.env.PAYSTACK_RETURN_ORIGIN="http://localhost:8080";
+  const {verifyPaystack}=await import("../src/modules/payments/paystack.service");
+  const p=await prisma.payment.create({data:{tenantId,customerId,accessAccountId:accountId,accessMinutes:60,
+    method:"PAYSTACK",amount:50,paystackMode:"test",paystackReference:"sn-paystack-"+suffix}});
+  assert.equal((await post(`/payments/${p.id}/approve`,{},adminToken)).status,409);
+  const valid={reference:p.paystackReference!,status:"success",amount:5000,currency:"KES",domain:"test"};
+  for(const invalid of [{amount:4999},{currency:"USD"},{reference:"wrong"},{domain:"live"},{status:"pending"}]) {
+    await verifyPaystack(p,async()=>({status:true,data:{...valid,...invalid}}));
+    assert.equal((await prisma.payment.findUniqueOrThrow({where:{id:p.id}})).status,"PENDING");
+  }
+  await Promise.all([verifyPaystack(p,async()=>({status:true,data:valid})),verifyPaystack(p,async()=>({status:true,data:valid}))]);
+  assert.equal(await prisma.subscription.count({where:{paymentId:p.id}}),1);
+  assert.equal((await prisma.payment.findUniqueOrThrow({where:{id:p.id}})).status,"COMPLETED");
+});
+test("lab simulator provisions and expires both PPPoE and hotspot without network access",async()=>{
+  process.env.ROUTER_SIMULATOR="true";
+  const {reconcileOne}=await import("../src/modules/access/access.service");
+  await prisma.router.update({where:{id:routerId},data:{host:"simulated-router.local"}});
+  const accounts=await prisma.accessAccount.findMany({where:{routerId}});
+  for (const a of accounts) {
+    await prisma.accessAccount.update({where:{id:a.id},data:{expiresAt:new Date(Date.now()+60_000),nextSyncAt:new Date()}});
+    await reconcileOne(a.id);
+    assert.equal((await prisma.accessAccount.findUniqueOrThrow({where:{id:a.id}})).enabledOnRouter,true);
+    await prisma.accessAccount.update({where:{id:a.id},data:{expiresAt:new Date(Date.now()-1),nextSyncAt:new Date()}});
+    await reconcileOne(a.id);
+    assert.equal((await prisma.accessAccount.findUniqueOrThrow({where:{id:a.id}})).enabledOnRouter,false);
+  }
+  delete process.env.ROUTER_SIMULATOR;
+});
+test("signed webhook only schedules verification and rejects altered body",async()=>{
+  const {createHmac}=await import("crypto");
+  process.env.PAYSTACK_MODE="test";process.env.PAYSTACK_SECRET_KEY="sk_test_fake";
+  process.env.PAYSTACK_TENANT_ID=tenantId;process.env.PAYSTACK_RETURN_ORIGIN="http://localhost:8080";
+  delete process.env.PAYSTACK_WEBHOOK_SECRET;
+  const reference="sn-"+(await import("crypto")).randomUUID();
+  const p=await prisma.payment.create({data:{tenantId,customerId,accessAccountId:accountId,accessMinutes:60,method:"PAYSTACK",
+    amount:50,paystackMode:"test",paystackReference:reference}});
+  const raw=JSON.stringify({event:"charge.success",data:{reference,status:"success",amount:5000}});
+  const signature=createHmac("sha512",process.env.PAYSTACK_SECRET_KEY).update(raw).digest("hex");
+  const send=(body:string)=>fetch(base+"/payments/paystack/webhook",{method:"POST",headers:{"Content-Type":"application/json","X-Paystack-Signature":signature},body});
+  assert.equal((await send(raw+" ")).status,401);
+  assert.equal((await send(raw)).status,200);
+  const stored=await prisma.payment.findUniqueOrThrow({where:{id:p.id}});
+  assert.equal(stored.status,"PENDING");
+  assert.ok(stored.nextVerificationAt);
+  assert.equal(await prisma.subscription.count({where:{paymentId:p.id}}),0);
+});

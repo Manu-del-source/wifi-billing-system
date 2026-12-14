@@ -7,7 +7,9 @@ import morgan from "morgan";
 import swaggerUi from "swagger-ui-express";
 import { env } from "./config/env";
 import { swaggerSpec } from "./config/swagger";
-import { apiLimiter } from "./middleware/rateLimiter";
+import { enqueueWebhook } from "./modules/payments/paystack.service";
+import { asyncHandler, ApiError } from "./utils/apiError";
+import { apiLimiter, callbackLimiter } from "./middleware/rateLimiter";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler";
 import { logger } from "./utils/logger";
 
@@ -33,6 +35,11 @@ export function createApp() {
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(cors({ origin: env.corsOrigins, credentials: true }));
   app.use(compression());
+  app.post("/api/payments/paystack/webhook", callbackLimiter, express.raw({type:"application/json", limit:"128kb"}), asyncHandler(async (req,res) => {
+    if (!Buffer.isBuffer(req.body)) throw ApiError.badRequest("Expected raw JSON");
+    await enqueueWebhook(req.body,req.get("Paystack-Signature"),req.get("X-Paystack-Signature"));
+    res.sendStatus(200);
+  }));
   app.use(express.json({ limit: "2mb" }));
   app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());

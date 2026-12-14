@@ -10,8 +10,9 @@ Multi-tenant ISP billing for Kenya, with **PPPoE (fixed fibre/ONT/CPE)** and
 - Register a customer, set their verified status to Active, and create a
   connection on a configured MikroTik device. Every connection gets its own
   network username and encrypted password, separate from the dashboard login.
-- Record and approve cash/bank/manual payments, or send an M-Pesa STK Push.
-  STK success is independently queried from Daraja before service is credited.
+- Open Paystack hosted checkout for both PPPoE and hotspot, record and approve
+  cash/bank/manual payments, or send an optional direct M-Pesa STK Push.
+  Provider success is independently queried before service is credited.
   Payment completion and subscription extension are transactional and idempotent.
 - A database-backed reconciliation worker provisions RouterOS users/profiles,
   retries router failures and disables expired or suspended users, removes
@@ -25,18 +26,84 @@ Multi-tenant ISP billing for Kenya, with **PPPoE (fixed fibre/ONT/CPE)** and
   The overview distinguishes accounts enabled by the last successful router
   sync from actual online sessions.
 
+## Laptop lab (no VPS and no real router needed)
+
+This is a **test-only** environment. The in-memory RouterOS configuration
+simulator exercises the same provisioning code as MikroTik, but does not
+deliver internet, authenticate real devices or simulate traffic. It cannot run
+in production or with live Paystack/Daraja configuration. Never migrate this
+lab database into your live ISP.
+
+On a 64-bit Linux laptop install Git, OpenSSL, Docker Engine and the Docker
+Compose plugin. About 6 GB RAM and 10 GB free disk is a practical starting
+point, not a guaranteed minimum; the first image build may be slow. For a
+low-memory machine, use native Node.js and PostgreSQL instead (below).
+
+From a fresh clone:
+
+```bash
+git clone https://github.com/Manu-del-source/wifi-billing-system.git
+cd wifi-billing-system
+bash scripts/setup-lab.sh
+docker compose -p sokoni-lab -f docker-compose.yml -f compose.lab.yml up -d --build
+docker compose -p sokoni-lab -f docker-compose.yml -f compose.lab.yml exec backend npm run prisma:seed
+```
+
+Open http://localhost:8080/login. Enter the ADMIN_EMAIL and generated
+ADMIN_PASSWORD in the private `backend/.env`. The seed prints the ISP tenant
+ID and the captive portal URL. Create a connection for the Lab Subscriber using
+the simulated router and choose the matching one-minute PPPoE/hotspot plan.
+Record a manual payment, approve it, then watch it become enabled and expire.
+For vouchers, generate a hotspot voucher and redeem it at the printed URL.
+The simulator has no real network login page. Repeat with both connection types.
+Stop the lab with `docker compose -p sokoni-lab -f docker-compose.yml -f compose.lab.yml down`
+(without `-v` to retain data).
+
+### Testing Paystack without real money
+
+1. Create/enter your Paystack business dashboard and switch to **Test Mode**.
+   Get the test secret key. Do not paste payment secrets into chat or GitHub.
+2. Edit private `backend/.env`: set `PAYSTACK_SECRET_KEY=sk_test_...`,
+   `PAYSTACK_TENANT_ID` to the seeded tenant ID, and `PAYSTACK_MODE=test`.
+   For checkout from the laptop use `PAYSTACK_RETURN_ORIGIN=http://localhost:8080`.
+   Open the app from this same origin to preserve the hotspot purchase session.
+3. Recreate the backend container to apply env file changes:
+   `docker compose -p sokoni-lab -f docker-compose.yml -f compose.lab.yml up -d --force-recreate backend`.
+   Open Payments or the subscriber portal, enter a valid email and use Paystack
+   test checkout. Only test channels available to the merchant can be used.
+4. The worker polls Paystack even if no webhook is available. If you need to
+   test webhooks, optionally expose the lab **temporarily** via a test HTTPS
+   tunnel such as Cloudflare Quick Tunnel. Set the tunnel's HTTPS origin in
+   `PAYSTACK_RETURN_ORIGIN` and `CORS_ORIGINS`, recreate the backend, and
+   start checkout from that same HTTPS origin. In Paystack configure
+   `https://YOUR-TEST-HOST/api/payments/paystack/webhook`. If your dashboard
+   issues a timestamped webhook signing secret, set `PAYSTACK_WEBHOOK_SECRET`;
+   otherwise legacy signatures use the test API secret. Stop the tunnel after
+   testing; do not use a public tunnel with default demo accounts or in a live ISP.
+
+The application never accepts a payment solely from a browser return or an
+unverified webhook. It checks the transaction reference, currency, amount in
+minor units, test/live domain and independently verified status. If checkout
+initialization has an uncertain outcome, it retains the reference for
+reconciliation instead of blindly retrying. Reversals are recorded for
+operator review; access already granted is **not automatically clawed back**.
+
 ## Local development
 
-Requires Node.js 20+, npm, and PostgreSQL.
+Requires Node.js 20+ (a maintained LTS version recommended), npm, and PostgreSQL.
+For the simulator set `ROUTER_SIMULATOR=true`, `PAYSTACK_MODE=test`,
+unique ADMIN_EMAIL/ADMIN_PASSWORD and ISP_NAME/ISP_SLUG/ISP_CONTACT_PHONE
+in the backend environment before seeding. Use private test data only.
+For native frontend development set `PAYSTACK_RETURN_ORIGIN=http://localhost:3000`.
 
 ```bash
 cd backend
 cp .env.example .env
-# Set DATABASE_URL and sandbox Daraja credentials if testing real STK.
+# Set DATABASE_URL and unique secrets; follow the lab section for Paystack.
 npm ci
 npx prisma generate
 npx prisma migrate deploy
-npm run prisma:seed             # development-only demo data, do not use live
+npm run prisma:seed             # simulator seed if enabled; otherwise legacy demo data
 npm run dev
 ```
 
@@ -49,8 +116,8 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:3000/login` and use the development-only
-`admin@demo-isp.co.ke` / `ChangeMe123!` account. The frontend uses the API
+Open `http://localhost:3000/login` and use the administrator created by
+the selected seed. The old default demo login is for isolated local testing only. The frontend uses the API
 at `http://localhost:4000/api` locally. Swagger is at `/api-docs`.
 
 ## Production single-ISP deployment
@@ -80,10 +147,15 @@ upstream service, configure the OLT, or replace an ISP's network operator.
    a unique strong `ADMIN_PASSWORD` in backend environment. Run:
    `docker compose exec backend npm run prisma:seed`.
    Production seed creates one real ISP and an ADMIN account only; no demo data.
-   Copy the printed tenant ID to `MPESA_TENANT_ID` for the ISP using the
-   configured Daraja account. Remove the bootstrap password from the environment
+   Copy the printed tenant ID to `PAYSTACK_TENANT_ID`, and optionally
+   `MPESA_TENANT_ID` for the ISP using Daraja. Remove the bootstrap password from the environment
    after initial creation and restart containers as needed.
-5. Configure approved Daraja merchant credentials, shortcode, passkey,
+5. Configure an approved Paystack Kenya merchant with `PAYSTACK_MODE=live`,
+   `PAYSTACK_SECRET_KEY=sk_live_...`, `PAYSTACK_RETURN_ORIGIN=https://billing.example.com`,
+   and the HTTPS webhook `https://billing.example.com/api/payments/paystack/webhook`.
+   Set `PAYSTACK_WEBHOOK_SECRET` if using timestamped signatures.
+   Keep `ROUTER_SIMULATOR=false` and use a new live database. Enable the payment
+   channels approved for your merchant. Optionally configure approved Daraja merchant credentials, shortcode, passkey,
    `MPESA_ENV`, and the public callback
    `https://billing.example.com/api/payments/mpesa/callback`. Restart
    the backend after changing environment values. The current STK integration
@@ -157,7 +229,7 @@ Official RouterOS references: [PPP AAA](https://help.mikrotik.com/docs/spaces/RO
 - [ ] Fresh database migrates; create tenant admin without demo accounts.
 - [ ] Router API-SSL or encrypted management tunnel works and is not publicly reachable.
 - [ ] PPPoE authenticates on the actual CPE; verify speed, expiry, reconnect and renewal.
-- [ ] Hotspot client uses voucher and live M-Pesa sandbox STK; inspect login,
+- [ ] Hotspot client uses voucher and Paystack test checkout; inspect login,
       captive redirect, speed and expiry.
 - [ ] Try failure, cancellation, repeated callbacks and pending payment recovery.
       A transport timeout after sending STK requires merchant reconciliation;
@@ -187,7 +259,7 @@ Official RouterOS references: [PPP AAA](https://help.mikrotik.com/docs/spaces/RO
   add and validate an external RADIUS architecture before launch.
 - Keep one API worker instance initially; account changes are DB row-locked,
   but retry throughput and RouterOS API behavior must be load-tested.
-- M-Pesa verification and RouterOS commands have automated tests with doubles;
+- Paystack and Daraja verification and RouterOS commands have automated tests with doubles;
   live Daraja and physical network access must be validated separately.
 
 ## Automated checks
@@ -202,3 +274,21 @@ cd ../frontend && npm ci && npm run build
 
 CI runs builds, RouterOS-policy tests and integration tests against an isolated
 PostgreSQL service. It never deploys to an ISP or payment provider.
+
+### Additional launch acceptance checks
+
+- Run an actual Paystack test transaction and a controlled live transaction with
+  separately configured credentials. Verify payment reference, amount and method
+  in the merchant dashboard; exercise duplicated/lost callbacks and reversals.
+- Configure the router's captive-portal walled garden to allow the HTTPS billing
+  origin and the actual hosted Paystack checkout/payment-channel dependencies before
+  login; test on actual hotspot clients. Never broadly open arbitrary internet
+  access to make checkout work.
+- Use a dedicated, always-on host (a local Linux computer can work if it remains
+  running), stable LAN IP, secure public HTTPS origin for payments, reliable
+  electricity/internet, network isolation, backups and monitoring. A sleeping
+  or disconnected laptop cannot run the expiry or reconciliation worker.
+- A router-local absolute expiry policy, RADIUS accounting, quotas/FUP/burst
+  enforcement and production-scale/load testing are not implemented by this
+  update. Do not rely on session timeout alone for expired customers while the
+  host is offline. Live deployment remains blocked until network acceptance.

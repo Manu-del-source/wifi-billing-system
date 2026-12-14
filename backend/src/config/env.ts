@@ -66,3 +66,9 @@ if (env.nodeEnv === "production") {
   }
   if (env.jwt.accessSecret === env.jwt.refreshSecret) throw new Error("Access and refresh secrets must differ");
 }
+
+if (process.env.ROUTER_SIMULATOR === "true" &&
+    (env.nodeEnv === "production" || process.env.PAYSTACK_MODE === "live" ||
+     process.env.PAYSTACK_SECRET_KEY?.startsWith("sk_live_") || env.mpesa.env === "production")) {
+  throw new Error("Router simulator is restricted to test payments and non-production mode");
+}
