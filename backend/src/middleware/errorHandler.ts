@@ -1,7 +1,7 @@
 import { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
-import { ApiError } from "@/utils/apiError";
-import { logger } from "@/utils/logger";
+import { ApiError } from "../utils/apiError";
+import { logger } from "../utils/logger";
 
 export function notFoundHandler(req: Request, res: Response) {
   res.status(404).json({ error: `Route not found: ${req.method} ${req.originalUrl}` });

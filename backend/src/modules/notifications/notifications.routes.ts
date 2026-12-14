@@ -1,7 +1,7 @@
 import { Router } from "express";
-import { prisma } from "@/config/prisma";
-import { asyncHandler } from "@/utils/apiError";
-import { requireAuth, requireRole, scopeToTenant } from "@/middleware/auth";
+import { prisma } from "../../config/prisma";
+import { asyncHandler } from "../../utils/apiError";
+import { requireAuth, requireRole, scopeToTenant } from "../../middleware/auth";
 
 export const notificationsRouter = Router();
 notificationsRouter.use(requireAuth);

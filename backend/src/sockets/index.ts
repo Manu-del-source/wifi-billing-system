@@ -1,9 +1,9 @@
 import { Server as HttpServer } from "http";
 import { Server, Socket } from "socket.io";
 import jwt from "jsonwebtoken";
-import { env } from "@/config/env";
-import { AuthTokenPayload } from "@/middleware/auth";
-import { logger } from "@/utils/logger";
+import { env } from "../config/env";
+import { AuthTokenPayload } from "../middleware/auth";
+import { logger } from "../utils/logger";
 
 let io: Server | undefined;
 

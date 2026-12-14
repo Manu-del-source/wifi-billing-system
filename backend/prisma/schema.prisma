@@ -65,6 +65,11 @@ enum PackageAuthMode {
   BOTH
 }
 
+enum AccessMode {
+  HOTSPOT
+  PPPOE
+}
+
 enum VoucherStatus {
   UNUSED
   ACTIVE
@@ -335,6 +340,7 @@ model Customer {
   kycDocuments     KycDocument[]
   devices          Device[]
   subscriptions    Subscription[]
+  accessAccounts   AccessAccount[]
   payments         Payment[]
   invoices         Invoice[]
   sessions         Session[]
@@ -417,6 +423,7 @@ model Package {
   sortOrder        Int             @default(0)
 
   subscriptions    Subscription[]
+  accessAccounts   AccessAccount[]
   vouchers         Voucher[]
 
   createdAt        DateTime        @default(now())
@@ -439,6 +446,8 @@ model Subscription {
   isActive      Boolean   @default(true)
   autoRenew     Boolean   @default(false)
 
+  accessAccountId String?
+  accessAccount AccessAccount? @relation(fields: [accessAccountId], references: [id])
   sessions      Session[]
   payment       Payment?  @relation(fields: [paymentId], references: [id])
   paymentId     String?
@@ -521,6 +530,12 @@ model Router {
   apiPasswordEnc String
   useTls         Boolean      @default(false)
 
+  pppLocalAddress String?
+  pppRemotePool   String?
+  hotspotServer   String?
+  hotspotLoginUrl String?
+
+  accessAccounts AccessAccount[]
   vlanId         Int?
   status         RouterStatus @default(UNKNOWN)
   lastSeenAt     DateTime?
@@ -579,6 +594,10 @@ model Payment {
 
   retryCount        Int           @default(0)
 
+  accessAccountId   String?
+  accessAccount     AccessAccount? @relation(fields: [accessAccountId], references: [id])
+  accessMinutes     Int?
+  nextVerificationAt DateTime?
   subscriptions     Subscription[]
   invoice           Invoice?      @relation(fields: [invoiceId], references: [id])
   invoiceId         String?
@@ -693,4 +712,32 @@ model WebhookLog {
   createdAt  DateTime @default(now())
 
   @@map("webhook_logs")
+}
+
+// A separately billed network identity; app login passwords are never reused.
+model AccessAccount {
+  id          String @id @default(uuid())
+  customerId  String
+  customer    Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  routerId    String
+  router      Router @relation(fields: [routerId], references: [id], onDelete: Restrict)
+  packageId   String
+  package     Package @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  mode        AccessMode
+  username    String @unique
+  passwordEnc String
+  portalTokenHash String? @unique
+  expiresAt   DateTime?
+  suspended   Boolean @default(false)
+  enabledOnRouter Boolean @default(false)
+  nextSyncAt  DateTime @default(now())
+  lastSyncedAt DateTime?
+  syncError    String?
+  createdAt    DateTime @default(now())
+  payments     Payment[]
+  subscriptions Subscription[]
+
+  @@index([nextSyncAt])
+  @@index([customerId])
+  @@map("access_accounts")
 }

@@ -14,13 +14,6 @@ interface Voucher {
   expiresAt?: string;
 }
 
-const SAMPLE: Voucher[] = Array.from({ length: 8 }).map((_, i) => ({
-  id: String(i),
-  code: `WB${(1000 + i * 7).toString(36).toUpperCase()}X9`,
-  status: i % 3 === 0 ? "USED" : "UNUSED",
-  package: { name: "Daily Unlimited", price: 50 },
-}));
-
 const STATUS_TONE: Record<string, "success" | "warning" | "danger" | "neutral"> = {
   UNUSED: "info" as never,
   USED: "neutral",
@@ -30,14 +23,15 @@ const STATUS_TONE: Record<string, "success" | "warning" | "danger" | "neutral"> 
 };
 
 export default function VouchersPage() {
-  const [vouchers, setVouchers] = useState<Voucher[]>(SAMPLE);
+  const [vouchers, setVouchers] = useState<Voucher[]>([]);
   const [packages, setPackages] = useState<Array<{ id: string; name: string }>>([]);
   const [form, setForm] = useState({ packageId: "", quantity: "50", validDays: "30" });
   const [generating, setGenerating] = useState(false);
+  const [error,setError]=useState("");
 
   useEffect(() => {
-    api.get("/vouchers").then(({ data }) => setVouchers(data.data.length ? data.data : SAMPLE)).catch(() => undefined);
-    api.get("/packages").then(({ data }) => setPackages(data.data)).catch(() => undefined);
+    api.get("/vouchers").then(({ data }) => setVouchers(data.data)).catch(() => setError("Could not load vouchers or packages"));
+    api.get("/packages").then(({ data }) => setPackages(data.data.filter((p: {authMode:string;isActive:boolean}) => p.isActive && ["HOTSPOT","BOTH"].includes(p.authMode)))).catch(() => setError("Could not load vouchers or packages"));
   }, []);
 
   const generate = async () => {
@@ -50,7 +44,7 @@ export default function VouchersPage() {
       });
       setVouchers((prev) => [...data.data.vouchers, ...prev]);
     } catch {
-      // surfaced via toast in a full build
+      setError("Unable to generate vouchers. Select a supported hotspot package.");
     } finally {
       setGenerating(false);
     }
@@ -59,7 +53,7 @@ export default function VouchersPage() {
   return (
     <>
       <Topbar title="Vouchers & Scratch Cards" />
-      <main className="space-y-6 p-6">
+      <main className="space-y-6 p-6">{error&&<p role="alert" className="text-danger">{error}</p>}
         <Card>
           <h3 className="mb-4 flex items-center gap-2 font-display text-sm font-semibold text-ink-900 dark:text-mist-50">
             <Ticket size={16} className="text-signal-500" /> Generate a voucher batch
@@ -80,7 +74,7 @@ export default function VouchersPage() {
         <Card>
           <div className="mb-4 flex items-center justify-between">
             <h3 className="font-display text-sm font-semibold text-ink-900 dark:text-mist-50">Recent vouchers</h3>
-            <Button variant="outline" size="sm"><Printer size={14} /> Print batch</Button>
+            <Button variant="outline" size="sm" onClick={()=>window.print()}><Printer size={14} /> Print batch</Button>
           </div>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {vouchers.map((v) => (

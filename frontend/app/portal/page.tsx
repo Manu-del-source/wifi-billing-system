@@ -1,80 +1,26 @@
 "use client";
-
 import { useState } from "react";
-import { Wifi, Clock, Database, Receipt } from "lucide-react";
-import { Card, Button } from "@/components/ui/core";
+import { Wifi } from "lucide-react";
+import { Card, Button, Input, Badge } from "@/components/ui/core";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
-import { formatKes } from "@/lib/utils";
-
-const HISTORY = [
-  { id: "1", package: "Monthly Unlimited", amount: 1500, date: "2026-07-01", receipt: "RJ2K9F8A1B" },
-  { id: "2", package: "Monthly Unlimited", amount: 1500, date: "2026-06-01", receipt: "RJ2K8B7C2D" },
-];
-
-export default function CustomerPortalPage() {
-  const [usagePercent] = useState(62);
-
-  return (
-    <div className="min-h-screen bg-signal-mesh bg-mist-50 dark:bg-ink-900">
-      <header className="flex items-center justify-between px-6 py-4">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-signal-500 text-ink-950"><Wifi size={16} /></div>
-          <span className="font-display font-bold text-ink-900 dark:text-mist-50">My Account</span>
-        </div>
-        <ThemeToggle />
-      </header>
-
-      <main className="mx-auto max-w-2xl space-y-5 px-5 pb-10">
-        <Card className="text-center">
-          <p className="text-xs font-medium uppercase tracking-wide text-ink-600/60 dark:text-mist-200/50">Current plan</p>
-          <h2 className="mt-1 font-display text-2xl font-bold text-ink-900 dark:text-mist-50">Monthly Unlimited</h2>
-          <p className="mt-1 text-sm text-signal-600 dark:text-signal-300">Active · expires in 18 days</p>
-
-          <div className="mx-auto mt-5 h-2 max-w-sm overflow-hidden rounded-full bg-mist-200 dark:bg-ink-700">
-            <div className="h-full rounded-full bg-signal-500" style={{ width: `${usagePercent}%` }} />
-          </div>
-          <p className="mt-2 text-xs text-ink-600/60 dark:text-mist-200/50">{usagePercent}% of billing cycle elapsed</p>
-
-          <Button className="mt-5" size="lg">Renew now</Button>
-        </Card>
-
-        <div className="grid grid-cols-2 gap-4">
-          <Card className="flex items-center gap-3">
-            <div className="rounded-lg bg-indigo/10 p-2 text-indigo"><Clock size={18} /></div>
-            <div>
-              <p className="text-xs text-ink-600/60 dark:text-mist-200/50">Devices connected</p>
-              <p className="font-display text-lg font-bold text-ink-900 dark:text-mist-50">2 / 3</p>
-            </div>
-          </Card>
-          <Card className="flex items-center gap-3">
-            <div className="rounded-lg bg-amber/10 p-2 text-amber"><Database size={18} /></div>
-            <div>
-              <p className="text-xs text-ink-600/60 dark:text-mist-200/50">Data used</p>
-              <p className="font-display text-lg font-bold text-ink-900 dark:text-mist-50">Unlimited</p>
-            </div>
-          </Card>
-        </div>
-
-        <Card>
-          <h3 className="mb-4 flex items-center gap-2 font-display text-sm font-semibold text-ink-900 dark:text-mist-50">
-            <Receipt size={16} className="text-signal-500" /> Payment history
-          </h3>
-          <ul className="divide-y divide-mist-200/70 dark:divide-ink-700/70">
-            {HISTORY.map((h) => (
-              <li key={h.id} className="flex items-center justify-between py-3 text-sm">
-                <div>
-                  <p className="font-medium text-ink-900 dark:text-mist-50">{h.package}</p>
-                  <p className="font-mono text-xs text-ink-600/50 dark:text-mist-200/40">{h.receipt}</p>
-                </div>
-                <div className="text-right">
-                  <p className="tabular font-medium">{formatKes(h.amount)}</p>
-                  <p className="text-xs text-ink-600/50 dark:text-mist-200/40">{h.date}</p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      </main>
-    </div>
-  );
+import { api } from "@/lib/api";
+import { formatKes, formatDate } from "@/lib/utils";
+type Payment={id:string;amount:string;status:string;createdAt:string;mpesaReceiptNumber?:string};
+type Account={username:string;mode:string;eligible:boolean;enabledOnRouter:boolean;expiresAt?:string;syncError?:string;package:{name:string;price:string};payments:Payment[]};
+const errorMessage=(e:unknown)=>(e as {response?:{data?:{error?:string}}})?.response?.data?.error||"Request failed. Please try again.";
+export default function CustomerPortalPage(){
+ const [credentials,setCredentials]=useState({username:"",password:""});
+ const [account,setAccount]=useState<Account|null>(null);
+ const [phone,setPhone]=useState("");const [error,setError]=useState("");const [notice,setNotice]=useState("");const [busy,setBusy]=useState(false);
+ const lookup=async()=>{setBusy(true);setError("");try{const {data}=await api.post("/portal/lookup",credentials);setAccount(data.data);}catch(e){setError(errorMessage(e));setAccount(null);}finally{setBusy(false);}};
+ const renew=async()=>{setBusy(true);setError("");setNotice("");try{await api.post("/portal/renew",{...credentials,phone});setNotice("STK push sent. Complete it on your phone, then refresh status.");}catch(e){setError(errorMessage(e));}finally{setBusy(false);}};
+ return <div className="min-h-screen bg-signal-mesh bg-mist-50 dark:bg-ink-900">
+ <header className="flex items-center justify-between px-6 py-4"><span className="flex items-center gap-2 font-display font-bold"><Wifi size={22}/> My Internet</span><ThemeToggle/></header>
+ <main className="mx-auto max-w-xl space-y-4 px-4 py-8">
+ {!account?<Card><h1 className="mb-2 font-display text-xl font-semibold">Manage your internet connection</h1><p className="mb-4 text-sm opacity-70">Use the network username and password supplied by your ISP.</p><form className="space-y-3" onSubmit={e=>{e.preventDefault();void lookup();}}><label className="block text-sm">Connection username<Input value={credentials.username} onChange={e=>setCredentials({...credentials,username:e.target.value})}/></label><label className="block text-sm">Network password<Input type="password" value={credentials.password} onChange={e=>setCredentials({...credentials,password:e.target.value})}/></label><Button className="w-full" type="submit" disabled={busy||!credentials.username||!credentials.password}>View account</Button></form></Card>:<>
+ <Card><div className="flex justify-between"><Badge>{account.mode}</Badge><Button variant="ghost" onClick={()=>{setAccount(null);setCredentials({username:"",password:""});setNotice("");}}>Sign out</Button></div><h1 className="mt-3 font-display text-2xl font-bold">{account.package.name}</h1><p className="mt-2 text-sm">{account.eligible&&account.enabledOnRouter&&!account.syncError?"Access enabled":account.eligible?"Provisioning / pending router sync":"Access inactive"}</p><p className="text-sm opacity-70">{account.expiresAt?`Expiry: ${formatDate(account.expiresAt)}`:"Not paid"}</p>
+ <div className="mt-5 space-y-2"><label className="block text-sm">M-Pesa phone<Input value={phone} onChange={e=>setPhone(e.target.value)} inputMode="tel" placeholder="07XX XXX XXX"/></label><Button className="w-full" disabled={busy||!phone} onClick={renew}>Renew · {formatKes(account.package.price)}</Button><Button className="w-full" variant="outline" disabled={busy} onClick={lookup}>Refresh payment and access status</Button></div></Card>
+ <Card><h2 className="mb-3 font-semibold">Payment history</h2>{account.payments.map(p=><div key={p.id} className="flex items-center justify-between border-t border-mist-200 py-3 text-sm dark:border-ink-700"><div>{formatDate(p.createdAt)}<p className="text-xs opacity-70">{p.mpesaReceiptNumber||p.status}</p></div><div>{formatKes(p.amount)} <Badge tone={p.status==="COMPLETED"?"success":"neutral"}>{p.status}</Badge></div></div>)}{!account.payments.length&&<p className="text-sm opacity-70">No payments yet.</p>}</Card></>}
+ {error&&<p role="alert" className="text-sm text-danger">{error}</p>}{notice&&<p role="status" className="text-sm text-signal-600">{notice}</p>}
+ </main></div>;
 }

@@ -26,27 +26,23 @@ const STATUS_TONE: Record<string, "success" | "warning" | "danger" | "neutral"> 
   BLACKLISTED: "danger",
 };
 
-const SAMPLE: Customer[] = [
-  { id: "1", fullName: "Grace Wanjiru", phone: "254712345678", email: "grace@example.com", status: "ACTIVE", createdAt: new Date().toISOString(), subscriptions: [{ package: { name: "Monthly Unlimited" } }] },
-  { id: "2", fullName: "Kevin Otieno", phone: "254722334455", status: "PENDING_KYC", createdAt: new Date().toISOString(), subscriptions: [] },
-  { id: "3", fullName: "Fatuma Ali", phone: "254733445566", email: "fatuma@example.com", status: "SUSPENDED", createdAt: new Date().toISOString(), subscriptions: [{ package: { name: "Daily Unlimited" } }] },
-];
-
 export default function CustomersPage() {
-  const [customers, setCustomers] = useState<Customer[]>(SAMPLE);
+  const [customers, setCustomers] = useState<Customer[]>([]);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
   const [showForm, setShowForm] = useState(false);
 
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
     const params = new URLSearchParams();
     if (query) params.set("q", query);
     if (status) params.set("status", status);
     api
       .get(`/customers?${params.toString()}`)
-      .then(({ data }) => setCustomers(data.data.length ? data.data : SAMPLE))
-      .catch(() => undefined);
-  }, [query, status]);
+      .then(({ data }) => setCustomers(data.data))
+      .catch(() => setError("Could not load customers"));
+  }, [query, status, revision]);
 
   return (
     <>
@@ -72,7 +68,8 @@ export default function CustomersPage() {
           </Button>
         </div>
 
-        {showForm && <NewCustomerForm onClose={() => setShowForm(false)} />}
+        {error && <p role="alert" className="text-danger">{error}</p>}
+        {showForm && <NewCustomerForm onClose={() => {setShowForm(false); setRevision(v=>v+1);}} />}
 
         <Card>
           <div className="overflow-x-auto">
@@ -83,7 +80,7 @@ export default function CustomersPage() {
                   <th className="pb-3 font-medium">Phone</th>
                   <th className="pb-3 font-medium">Package</th>
                   <th className="pb-3 font-medium">Status</th>
-                  <th className="pb-3 font-medium">Registered</th>
+                  <th className="pb-3 font-medium">Registered</th><th>Manage</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-mist-200/70 dark:divide-ink-700/70">
@@ -99,6 +96,10 @@ export default function CustomersPage() {
                       <Badge tone={STATUS_TONE[c.status] ?? "neutral"}>{c.status.replace("_", " ")}</Badge>
                     </td>
                     <td className="py-3 text-ink-600/60 dark:text-mist-200/50">{formatDate(c.createdAt)}</td>
+                    <td><Select aria-label="Change customer status" value={c.status} onChange={async e => {
+                      try {await api.post(`/customers/${c.id}/status`, {status:e.target.value}); setRevision(v=>v+1);}
+                      catch {setError("Unable to change customer status");}
+                    }}>{Object.keys(STATUS_TONE).map(status=><option key={status} value={status}>{status}</option>)}</Select></td>
                   </tr>
                 ))}
               </tbody>
@@ -113,14 +114,15 @@ export default function CustomersPage() {
 function NewCustomerForm({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState({ fullName: "", phone: "", email: "", identityDocNo: "", address: "" });
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
   const submit = async () => {
     setSaving(true);
     try {
-      await api.post("/customers", form);
+      await api.post("/customers", {...form, email: form.email || undefined});
       onClose();
     } catch {
-      // In a full build this surfaces a toast; kept minimal here.
+      setError("Unable to save customer. Check the entered information.");
     } finally {
       setSaving(false);
     }
@@ -139,6 +141,7 @@ function NewCustomerForm({ onClose }: { onClose: () => void }) {
           <Input placeholder="Address / estate / location" className="pl-9" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
         </div>
       </div>
+      {error && <p role="alert" className="mt-2 text-danger">{error}</p>}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
         <Button onClick={submit} disabled={saving || !form.fullName || !form.phone}>

@@ -1,11 +1,9 @@
 import type { Metadata } from "next";
-import { Sora, Inter, JetBrains_Mono } from "next/font/google";
+import "@fontsource-variable/sora";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/jetbrains-mono";
 import { ThemeProvider } from "@/components/theme/theme-provider";
 import "./globals.css";
-
-const sora = Sora({ subsets: ["latin"], variable: "--font-sora", weight: ["500", "600", "700", "800"] });
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
-const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" });
 
 export const metadata: Metadata = {
   title: "Sokoni Net — WiFi Billing & Hotspot Management",
@@ -15,7 +13,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${sora.variable} ${inter.variable} ${jetbrainsMono.variable}`}>
+      <body>
         <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>

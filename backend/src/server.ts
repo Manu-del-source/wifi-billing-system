@@ -1,9 +1,12 @@
 import http from "http";
-import { createApp } from "@/app";
-import { env } from "@/config/env";
-import { initSockets } from "@/sockets";
-import { logger } from "@/utils/logger";
-import { prisma } from "@/config/prisma";
+import { createApp } from "./app";
+import { env } from "./config/env";
+import { initSockets } from "./sockets";
+import { logger } from "./utils/logger";
+import { prisma } from "./config/prisma";
+
+import { reconcileDueAccounts } from "./modules/access/access.service";
+import { verifyDuePayments } from "./modules/payments/settlement.service";
 
 async function main() {
   const app = createApp();
@@ -16,8 +19,22 @@ async function main() {
     logger.info(`Swagger docs available at http://localhost:${env.port}/api-docs`);
   });
 
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      await Promise.all([reconcileDueAccounts(), verifyDuePayments()]);
+    } catch {
+      logger.error("Billing worker failed; will retry");
+    } finally { running = false; }
+  };
+  const timer = setInterval(() => void tick(), 10_000);
+  void tick();
+
   const shutdown = async (signal: string) => {
     logger.info(`Received ${signal}, shutting down gracefully`);
+    clearInterval(timer);
     httpServer.close(() => logger.info("HTTP server closed"));
     await prisma.$disconnect();
     process.exit(0);

@@ -19,7 +19,7 @@ api.interceptors.response.use(
   (res) => res,
   async (error) => {
     const original = error.config;
-    if (error.response?.status === 401 && !original._retry) {
+    if (error.response?.status === 401 && original && !original._retry && !original.url?.startsWith("/auth/") && !original.url?.startsWith("/hotspot/") && !original.url?.startsWith("/portal/")) {
       original._retry = true;
       try {
         const { data } = await api.post("/auth/refresh");

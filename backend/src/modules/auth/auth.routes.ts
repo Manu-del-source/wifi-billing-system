@@ -1,9 +1,9 @@
 import { Router } from "express";
 import { z } from "zod";
-import { asyncHandler } from "@/utils/apiError";
-import { authLimiter } from "@/middleware/rateLimiter";
-import { requireAuth } from "@/middleware/auth";
-import { recordAudit } from "@/middleware/auditLog";
+import { asyncHandler } from "../../utils/apiError";
+import { authLimiter } from "../../middleware/rateLimiter";
+import { requireAuth } from "../../middleware/auth";
+import { recordAudit } from "../../middleware/auditLog";
 import * as authService from "./auth.service";
 
 export const authRouter = Router();

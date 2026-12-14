@@ -1,7 +1,7 @@
 import axios from "axios";
-import dayjs from "dayjs";
-import { env } from "@/config/env";
-import { logger } from "@/utils/logger";
+
+import { env } from "../../config/env";
+import { logger } from "../../utils/logger";
 
 /**
  * Thin wrapper around Safaricom's Daraja API. Every ISP tenant can supply
@@ -29,9 +29,10 @@ function defaultCredentials(): DarejaCredentials {
 }
 
 async function getAccessToken(creds: DarejaCredentials): Promise<string> {
+  if (!creds.consumerKey || !creds.consumerSecret || !creds.shortCode || !creds.passkey) throw new Error("Daraja credentials are not configured");
   const auth = Buffer.from(`${creds.consumerKey}:${creds.consumerSecret}`).toString("base64");
   const { data } = await axios.get(`${env.mpesa.baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
-    headers: { Authorization: `Basic ${auth}` },
+    headers: { Authorization: `Basic ${auth}` }, timeout: 10000,
   });
   return data.access_token as string;
 }
@@ -61,7 +62,7 @@ interface StkPushParams {
 export async function initiateStkPush(params: StkPushParams) {
   const creds = params.credentials ?? defaultCredentials();
   const token = await getAccessToken(creds);
-  const timestamp = dayjs().format("YYYYMMDDHHmmss");
+  const timestamp = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 19).replace(/[-T:]/g, "");
   const password = buildPassword(creds.shortCode, creds.passkey, timestamp);
   const msisdn = normalizeMsisdn(params.phone);
 
@@ -80,10 +81,10 @@ export async function initiateStkPush(params: StkPushParams) {
   };
 
   const { data } = await axios.post(`${env.mpesa.baseUrl}/mpesa/stkpush/v1/processrequest`, payload, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}` }, timeout: 15000,
   });
 
-  logger.info("STK push initiated", { checkoutRequestId: data.CheckoutRequestID, msisdn });
+  logger.info("STK push initiated", { checkoutRequestId: data.CheckoutRequestID });
   return data as {
     MerchantRequestID: string;
     CheckoutRequestID: string;
@@ -97,7 +98,7 @@ export async function initiateStkPush(params: StkPushParams) {
 export async function queryStkStatus(checkoutRequestId: string, credentials?: DarejaCredentials) {
   const creds = credentials ?? defaultCredentials();
   const token = await getAccessToken(creds);
-  const timestamp = dayjs().format("YYYYMMDDHHmmss");
+  const timestamp = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 19).replace(/[-T:]/g, "");
   const password = buildPassword(creds.shortCode, creds.passkey, timestamp);
 
   const { data } = await axios.post(
@@ -108,7 +109,7 @@ export async function queryStkStatus(checkoutRequestId: string, credentials?: Da
       Timestamp: timestamp,
       CheckoutRequestID: checkoutRequestId,
     },
-    { headers: { Authorization: `Bearer ${token}` } }
+    { headers: { Authorization: `Bearer ${token}` }, timeout: 15000 }
   );
   return data;
 }
@@ -174,7 +175,7 @@ export async function initiateB2C(params: {
       ResultURL: `${creds.callbackUrl}/b2c-result`,
       Occasion: params.occasion ?? "",
     },
-    { headers: { Authorization: `Bearer ${token}` } }
+    { headers: { Authorization: `Bearer ${token}` }, timeout: 15000 }
   );
   return data;
 }

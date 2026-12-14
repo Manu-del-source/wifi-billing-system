@@ -1,8 +1,9 @@
 import { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { Role } from "@prisma/client";
-import { env } from "@/config/env";
-import { ApiError } from "@/utils/apiError";
+import { env } from "../config/env";
+import { prisma } from "../config/prisma";
+import { ApiError } from "../utils/apiError";
 
 export interface AuthTokenPayload {
   userId: string;
@@ -20,7 +21,7 @@ declare global {
 }
 
 /** Verifies the Bearer access token and attaches the decoded claims to req.auth. */
-export function requireAuth(req: Request, _res: Response, next: NextFunction) {
+export async function requireAuth(req: Request, _res: Response, next: NextFunction) {
   const header = req.headers.authorization;
   if (!header?.startsWith("Bearer ")) {
     return next(ApiError.unauthorized("Missing bearer token"));
@@ -28,7 +29,11 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction) {
   const token = header.slice("Bearer ".length);
   try {
     const payload = jwt.verify(token, env.jwt.accessSecret) as AuthTokenPayload;
-    req.auth = payload;
+    const user = await prisma.user.findUnique({where: {id: payload.userId}, include: {tenant: true}});
+    if (!user?.isActive || user.role !== payload.role || user.tenantId !== payload.tenantId ||
+        (user.role !== "SUPER_ADMIN" && (!user.tenant || !["ACTIVE", "TRIAL"].includes(user.tenant.status))))
+      return next(ApiError.unauthorized("Account is disabled or no longer authorized"));
+    req.auth = {userId: user.id, tenantId: user.tenantId, role: user.role};
     next();
   } catch {
     next(ApiError.unauthorized("Invalid or expired token"));

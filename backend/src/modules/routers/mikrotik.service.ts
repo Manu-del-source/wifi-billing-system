@@ -1,6 +1,6 @@
 import { RouterOSAPI } from "node-routeros";
-import { decryptSecret } from "@/utils/crypto";
-import { logger } from "@/utils/logger";
+import { decryptSecret } from "../../utils/crypto";
+import { logger } from "../../utils/logger";
 
 interface RouterConnectionInfo {
   host: string;
@@ -16,20 +16,34 @@ interface RouterConnectionInfo {
  * be explicitly closed or the router accumulates stale sessions.
  */
 async function withConnection<T>(info: RouterConnectionInfo, fn: (api: RouterOSAPI) => Promise<T>): Promise<T> {
+  // The service must not be usable as a generic network probe.
+  const hosts = (process.env.ROUTER_ALLOWED_HOSTS ?? "").split(",").map(h => h.trim()).filter(Boolean);
+  if ((process.env.NODE_ENV === "production" || hosts.length) && !hosts.includes(info.host)) {
+    throw new Error("Router is not in the configured allowlist");
+  }
+  if (process.env.NODE_ENV === "production" && !info.useTls && process.env.ROUTER_PRIVATE_TUNNEL !== "true") {
+    throw new Error("Router API requires TLS or a private encrypted management tunnel");
+  }
   const api = new RouterOSAPI({
     host: info.host,
     user: info.apiUsername,
     password: decryptSecret(info.apiPasswordEnc),
     port: info.apiPort,
-    tls: info.useTls ? {} : undefined,
+    tls: info.useTls ? {rejectUnauthorized: true} : undefined,
     timeout: 8,
   });
 
-  await api.connect();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await fn(api);
+    const networkFailure = new Promise<never>((_, reject) => {
+      api.once("error", () => reject(new Error("Router connection interrupted")));
+      api.once("close", () => reject(new Error("Router connection closed")));
+      timer = setTimeout(() => reject(new Error("Router operation timed out")), 30_000);
+    });
+    return await Promise.race([networkFailure, (async () => { await api.connect(); return fn(api); })()]);
   } finally {
-    api.close();
+    if (timer) clearTimeout(timer);
+    if (api.connected) await api.close();
   }
 }
 
@@ -54,7 +68,7 @@ export async function getActiveHotspotUsers(info: RouterConnectionInfo) {
 
 /** Lists active PPPoE sessions. */
 export async function getActivePppoeSessions(info: RouterConnectionInfo) {
-  return withConnection(info, (api) => api.write("/ppp/active/print"));
+  return withConnection(info, (api) => api.write("/ppp/active/print", ["?service=pppoe"]));
 }
 
 /**
@@ -119,4 +133,69 @@ export async function applyBandwidthLimit(
       ...(burstLimit ? [`=burst-limit=${burstLimit}`] : []),
     ])
   );
+}
+
+type ManagedRouter = RouterConnectionInfo & {
+  pppLocalAddress: string | null; pppRemotePool: string | null; hotspotServer: string | null;
+};
+type AccessConfiguration = {
+  id: string; username: string; password: string; mode: "HOTSPOT" | "PPPOE";
+  enabled: boolean; downloadKbps: number; uploadKbps: number; deviceLimit: number; remainingSeconds: number;
+};
+type RouterWrite = Pick<RouterOSAPI, "write">;
+
+/** Only manage records tagged with our immutable account ID. Never overwrite
+ * an unrelated local user or profile, even if its name collides. */
+export async function applyAccess(api: RouterWrite, info: ManagedRouter, params: AccessConfiguration) {
+  const hotspot = params.mode === "HOTSPOT";
+  const userPath = hotspot ? "/ip/hotspot/user" : "/ppp/secret";
+  const profilePath = hotspot ? "/ip/hotspot/user/profile" : "/ppp/profile";
+  const activePath = hotspot ? "/ip/hotspot/active" : "/ppp/active";
+  const profile = `sn-${params.id}`;
+  const owner = `sokoni-net:${params.id}`;
+  const find = async (path: string, name: string) => {
+    const rows = await api.write(`${path}/print`, [`?name=${name}`]);
+    if (rows.length > 1 || rows.some(row => row.comment !== owner)) throw new Error("Unmanaged RouterOS record collision");
+    return rows[0];
+  };
+  const upsert = async (path: string, name: string, fields: string[]) => {
+    const row = await find(path, name);
+    await api.write(`${path}/${row ? "set" : "add"}`, [
+      ...(row ? [`=.id=${row[".id"]}`] : [`=name=${name}`, `=comment=${owner}`]), ...fields,
+    ]);
+  };
+  const user = await find(userPath, params.username);
+  const disconnect = async () => {
+    const rows = await api.write(`${activePath}/print`, [`?${hotspot ? "user" : "name"}=${params.username}`]);
+    for (const row of rows) await api.write(`${activePath}/remove`, [`=.id=${row[".id"]}`]);
+    if (hotspot) {
+      const cookies = await api.write("/ip/hotspot/cookie/print", [`?user=${params.username}`]);
+      for (const cookie of cookies) await api.write("/ip/hotspot/cookie/remove", [`=.id=${cookie[".id"]}`]);
+    }
+  };
+  if (!params.enabled) {
+    if (user) {
+      await api.write(`${userPath}/set`, [`=.id=${user[".id"]}`, "=disabled=yes"]);
+      await disconnect();
+    }
+    return;
+  }
+  if (params.downloadKbps <= 0 || params.uploadKbps <= 0) throw new Error("Invalid speed limits");
+  if (hotspot ? !info.hotspotServer : (!info.pppLocalAddress || !info.pppRemotePool))
+    throw new Error("Router access configuration is incomplete");
+
+  await upsert(profilePath, profile, [
+    `=rate-limit=${params.uploadKbps}k/${params.downloadKbps}k`,
+    `=session-timeout=${params.remainingSeconds}s`,
+    ...(hotspot ? [`=shared-users=${params.deviceLimit}`, "=add-mac-cookie=no"] :
+      ["=only-one=yes", `=local-address=${info.pppLocalAddress}`, `=remote-address=${info.pppRemotePool}`]),
+  ]);
+  await upsert(userPath, params.username, [
+    `=password=${params.password}`, `=profile=${profile}`, "=disabled=no",
+    ...(hotspot ? [`=server=${info.hotspotServer}`] : ["=service=pppoe"]),
+  ]);
+}
+
+export function provisionAccess(info: ManagedRouter, params: AccessConfiguration) {
+  return withConnection(info, api => applyAccess(api, info, params));
 }

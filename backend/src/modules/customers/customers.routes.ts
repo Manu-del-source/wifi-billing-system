@@ -1,10 +1,10 @@
 import { Router } from "express";
 import { z } from "zod";
 import { CustomerStatus, IdentityDocType } from "@prisma/client";
-import { prisma } from "@/config/prisma";
-import { asyncHandler, ApiError } from "@/utils/apiError";
-import { requireAuth, requireRole, scopeToTenant } from "@/middleware/auth";
-import { recordAudit } from "@/middleware/auditLog";
+import { prisma } from "../../config/prisma";
+import { asyncHandler, ApiError } from "../../utils/apiError";
+import { requireAuth, requireRole, scopeToTenant } from "../../middleware/auth";
+import { recordAudit } from "../../middleware/auditLog";
 
 export const customersRouter = Router();
 customersRouter.use(requireAuth);
@@ -135,7 +135,11 @@ customersRouter.post(
     });
     if (!existing) throw ApiError.notFound("Customer not found");
 
-    const customer = await prisma.customer.update({ where: { id: existing.id }, data: { status } });
+    const customer = await prisma.$transaction(async tx => {
+      const updated = await tx.customer.update({where: {id: existing.id}, data: {status}});
+      await tx.accessAccount.updateMany({where: {customerId: existing.id}, data: {nextSyncAt: new Date()}});
+      return updated;
+    });
     await recordAudit(req, {
       action: "customer.status_change",
       entityType: "Customer",
@@ -151,6 +155,8 @@ customersRouter.post(
   requireRole("SUPER_ADMIN", "ADMIN", "CASHIER", "TECHNICIAN"),
   asyncHandler(async (req, res) => {
     const { note } = z.object({ note: z.string().min(1) }).parse(req.body);
+    const tenantId = scopeToTenant(req);
+    if (!await prisma.customer.findFirst({where: {id: req.params.id, ...(tenantId ? {tenantId} : {})}})) throw ApiError.notFound("Customer not found");
     const created = await prisma.customerNote.create({
       data: { customerId: req.params.id, authorId: req.auth!.userId, note },
     });
@@ -166,8 +172,9 @@ customersRouter.post(
       .object({ macAddress: z.string().min(12), label: z.string().optional() })
       .parse(req.body);
 
-    const customer = await prisma.customer.findUnique({
-      where: { id: req.params.id },
+    const tenantId = scopeToTenant(req);
+    const customer = await prisma.customer.findFirst({
+      where: { id: req.params.id, ...(tenantId ? {tenantId} : {}) },
       include: { devices: true, subscriptions: { where: { isActive: true }, include: { package: true } } },
     });
     if (!customer) throw ApiError.notFound("Customer not found");

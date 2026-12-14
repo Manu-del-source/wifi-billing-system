@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 const navItems = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/customers", label: "Customers", icon: Users },
+  { href: "/access", label: "Connections", icon: Wifi },
   { href: "/packages", label: "Packages", icon: Package },
   { href: "/vouchers", label: "Vouchers", icon: Ticket },
   { href: "/payments", label: "Payments", icon: Wallet },

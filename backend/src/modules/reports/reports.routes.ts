@@ -1,8 +1,8 @@
 import { Router } from "express";
 import dayjs from "dayjs";
-import { prisma } from "@/config/prisma";
-import { asyncHandler } from "@/utils/apiError";
-import { requireAuth, requireRole, scopeToTenant } from "@/middleware/auth";
+import { prisma } from "../../config/prisma";
+import { asyncHandler } from "../../utils/apiError";
+import { requireAuth, requireRole, scopeToTenant } from "../../middleware/auth";
 
 export const reportsRouter = Router();
 reportsRouter.use(requireAuth, requireRole("SUPER_ADMIN", "ADMIN", "CASHIER"));
@@ -91,7 +91,13 @@ reportsRouter.get(
     const activeSubscriptions = await prisma.subscription.count({
       where: { isActive: true, expiresAt: { gt: new Date() }, customer: tenantId ? { tenantId } : undefined },
     });
-    res.json({ data: { activeSessions, activeSubscriptions } });
+    const access = {enabledOnRouter: true, syncError: null, expiresAt: {gt: new Date()}, suspended: false,
+      customer: {status: "ACTIVE" as const, ...(tenantId ? {tenantId} : {})}};
+    const [pppoe,hotspot] = await Promise.all([
+      prisma.accessAccount.count({where: {...access, mode: "PPPOE"}}),
+      prisma.accessAccount.count({where: {...access, mode: "HOTSPOT"}}),
+    ]);
+    res.json({ data: { activeSessions, activeSubscriptions, pppoe, hotspot } });
   })
 );
 
