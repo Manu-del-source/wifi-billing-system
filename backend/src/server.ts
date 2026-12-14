@@ -6,6 +6,7 @@ import { logger } from "./utils/logger";
 import { prisma } from "./config/prisma";
 
 import { reconcileDueAccounts } from "./modules/access/access.service";
+import { verifyDuePaystackPayments } from "./modules/payments/paystack.service";
 import { verifyDuePayments } from "./modules/payments/settlement.service";
 
 async function main() {
@@ -24,7 +25,7 @@ async function main() {
     if (running) return;
     running = true;
     try {
-      await Promise.all([reconcileDueAccounts(), verifyDuePayments()]);
+      await Promise.all([reconcileDueAccounts(), verifyDuePayments(), verifyDuePaystackPayments()]);
     } catch {
       logger.error("Billing worker failed; will retry");
     } finally { running = false; }

@@ -35,11 +35,11 @@ export async function startStk(account: Billable, phone: string) {
 
 // Compare-and-set payment and subscription credit are one database transaction.
 // A duplicated callback or an approval race cannot credit an account twice.
-export async function completePayment(id: string, patch: Prisma.PaymentUpdateManyMutationInput = {}) {
+export async function completePayment(id: string, patch: Prisma.PaymentUpdateManyMutationInput = {}, allowFailedPaystack = false) {
   return prisma.$transaction(async tx => {
     const p = await tx.payment.findUniqueOrThrow({where: {id}});
     if (!p.accessAccountId || !p.accessMinutes) throw ApiError.conflict("Payment is not linked to a billable access account");
-    const result = await tx.payment.updateMany({where: {id, status: {in: ["PENDING", "PROCESSING"]}}, data: {...patch, status: "COMPLETED", nextVerificationAt: null}});
+    const result = await tx.payment.updateMany({where: {id, status: {in: allowFailedPaystack && p.method === "PAYSTACK" ? ["PENDING", "PROCESSING", "FAILED"] : ["PENDING", "PROCESSING"]}}, data: {...patch, status: "COMPLETED", nextVerificationAt: null}});
     if (!result.count) return false;
     await creditAccess(tx, p.accessAccountId, p.accessMinutes, p.id);
     return true;

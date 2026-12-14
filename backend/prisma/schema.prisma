@@ -96,6 +96,7 @@ enum SessionStatus {
 }
 
 enum PaymentMethod {
+  PAYSTACK
   MPESA_STK
   MPESA_PAYBILL
   MPESA_TILL
@@ -579,6 +580,12 @@ model Payment {
   amount            Decimal       @db.Decimal(10, 2)
   currency          String        @default("KES")
 
+  // Paystack hosted checkout
+  paystackReference String? @unique
+  paystackMode String?
+  paystackAuthorizationUrl String?
+  paystackChannel String?
+
   // M-Pesa specific
   mpesaCheckoutRequestId String?  @unique
   mpesaMerchantRequestId String?
@@ -607,6 +614,7 @@ model Payment {
 
   @@index([tenantId, status])
   @@index([tenantId, method])
+  @@index([method, status, nextVerificationAt])
   @@map("payments")
 }
 

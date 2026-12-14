@@ -1,5 +1,7 @@
 import { RouterOSAPI } from "node-routeros";
 import { decryptSecret } from "../../utils/crypto";
+import { simulator, simulatedHost, isSimulatedRouter } from "./router.simulator";
+export { isSimulatedRouter } from "./router.simulator";
 import { logger } from "../../utils/logger";
 
 interface RouterConnectionInfo {
@@ -15,7 +17,12 @@ interface RouterConnectionInfo {
  * always closes it. MikroTik's API connections are cheap to open but must
  * be explicitly closed or the router accumulates stale sessions.
  */
-async function withConnection<T>(info: RouterConnectionInfo, fn: (api: RouterOSAPI) => Promise<T>): Promise<T> {
+async function withConnection<T>(info: RouterConnectionInfo, fn: (api: RouterWrite) => Promise<T>): Promise<T> {
+  if (process.env.ROUTER_SIMULATOR === "true") {
+    if (!isSimulatedRouter(info.host)) throw new Error("Lab can only use the simulated router");
+    return fn(simulator);
+  }
+  if (info.host === simulatedHost) throw new Error("Simulator disabled");
   // The service must not be usable as a generic network probe.
   const hosts = (process.env.ROUTER_ALLOWED_HOSTS ?? "").split(",").map(h => h.trim()).filter(Boolean);
   if ((process.env.NODE_ENV === "production" || hosts.length) && !hosts.includes(info.host)) {
@@ -40,7 +47,7 @@ async function withConnection<T>(info: RouterConnectionInfo, fn: (api: RouterOSA
       api.once("close", () => reject(new Error("Router connection closed")));
       timer = setTimeout(() => reject(new Error("Router operation timed out")), 30_000);
     });
-    return await Promise.race([networkFailure, (async () => { await api.connect(); return fn(api); })()]);
+    return await Promise.race([networkFailure, (async () => { await api.connect(); return fn({write:(command,args)=>api.write(command,...(args ? [args] : []))}); })()]);
   } finally {
     if (timer) clearTimeout(timer);
     if (api.connected) await api.close();
@@ -142,7 +149,7 @@ type AccessConfiguration = {
   id: string; username: string; password: string; mode: "HOTSPOT" | "PPPOE";
   enabled: boolean; downloadKbps: number; uploadKbps: number; deviceLimit: number; remainingSeconds: number;
 };
-type RouterWrite = Pick<RouterOSAPI, "write">;
+type RouterWrite = { write(command: string, args?: string[]): ReturnType<RouterOSAPI["write"]> };
 
 /** Only manage records tagged with our immutable account ID. Never overwrite
  * an unrelated local user or profile, even if its name collides. */

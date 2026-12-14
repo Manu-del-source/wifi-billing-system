@@ -7,10 +7,19 @@ import { recordAudit } from "../../middleware/auditLog";
 import { paymentLimiter, callbackLimiter } from "../../middleware/rateLimiter";
 import { validatePlan } from "../access/access.policy";
 import * as mpesa from "./mpesa.service";
+import { startPaystack } from "./paystack.service";
 import { startStk, completePayment, verifyStk } from "./settlement.service";
 
 export const paymentsRouter = Router();
 const staff = requireRole("SUPER_ADMIN", "ADMIN", "CASHIER");
+
+paymentsRouter.post("/paystack/checkout", requireAuth, staff, paymentLimiter, asyncHandler(async (req,res) => {
+  const {accountId,email} = z.object({accountId:z.string().uuid(),email:z.string().email().max(254)}).parse(req.body);
+  const tenantId = scopeToTenant(req);
+  const a = await prisma.accessAccount.findFirst({where:{id:accountId,...(tenantId?{customer:{tenantId}}:{})},include:{customer:true}});
+  if (!a) throw ApiError.notFound("Access account not found");
+  res.status(202).json({data:await startPaystack(a.id,a.customer.tenantId,email,"staff")});
+}));
 
 paymentsRouter.post("/mpesa/stk-push", requireAuth, staff, paymentLimiter, asyncHandler(async (req, res) => {
   const {accountId, phone} = z.object({accountId: z.string().uuid(), phone: z.string().min(9).max(20)}).parse(req.body);
@@ -53,7 +62,7 @@ paymentsRouter.post("/:id/approve", requireAuth, requireRole("SUPER_ADMIN", "ADM
   const tenantId = scopeToTenant(req);
   const p = await prisma.payment.findFirst({where: {id: req.params.id, ...(tenantId ? {tenantId} : {})}});
   if (!p) throw ApiError.notFound("Payment not found");
-  if (!["CASH", "BANK_TRANSFER", "MANUAL"].includes(p.method)) throw ApiError.conflict("M-Pesa payments must be verified by Daraja");
+  if (!["CASH", "BANK_TRANSFER", "MANUAL"].includes(p.method)) throw ApiError.conflict("Provider payments must be independently verified");
   if (!await completePayment(p.id, {approvedById: req.auth!.userId})) throw ApiError.conflict("Payment already processed");
   await recordAudit(req, {action: "payment.approve", entityType: "Payment", entityId: p.id});
   res.json({success: true});
@@ -63,7 +72,7 @@ paymentsRouter.get("/", requireAuth, staff, asyncHandler(async (req, res) => {
   const tenantId = scopeToTenant(req);
   const {status, method, page = 1, pageSize = 25} = z.object({
     status: z.enum(["PENDING","PROCESSING","COMPLETED","FAILED","REVERSED","REFUNDED"]).optional(),
-    method: z.enum(["MPESA_STK","MPESA_PAYBILL","MPESA_TILL","MPESA_B2C","MPESA_C2B","AIRTEL_MONEY","BANK_TRANSFER","CASH","WALLET","MANUAL"]).optional(),
+    method: z.enum(["PAYSTACK","MPESA_STK","MPESA_PAYBILL","MPESA_TILL","MPESA_B2C","MPESA_C2B","AIRTEL_MONEY","BANK_TRANSFER","CASH","WALLET","MANUAL"]).optional(),
     page: z.coerce.number().int().min(1).optional(), pageSize: z.coerce.number().int().min(1).max(100).optional(),
   }).parse(req.query);
   const where = {...(tenantId ? {tenantId} : {}), status, method};

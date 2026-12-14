@@ -1,0 +1,8 @@
+# Always use the distinct sokoni-lab project and lab-only credentials/database.
+services:
+  backend:
+    environment:
+      NODE_ENV: development
+      ROUTER_SIMULATOR: "true"
+      PAYSTACK_MODE: test
+      MPESA_ENV: sandbox

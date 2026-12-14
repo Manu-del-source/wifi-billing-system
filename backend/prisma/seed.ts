@@ -1,10 +1,15 @@
+import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 
 const prisma = new PrismaClient();
 
 async function main() {
-  if (process.env.NODE_ENV === "production") {
+  const lab = process.env.ROUTER_SIMULATOR === "true";
+  if (lab && (process.env.NODE_ENV === "production" || process.env.PAYSTACK_MODE === "live" ||
+      process.env.PAYSTACK_SECRET_KEY?.startsWith("sk_live_") || process.env.MPESA_ENV === "production"))
+    throw new Error("Unsafe lab configuration");
+  if (process.env.NODE_ENV === "production" || lab) {
     const email = process.env.ADMIN_EMAIL;
     const password = process.env.ADMIN_PASSWORD;
     if (!email || !password || password.length < 16) throw new Error("Set ADMIN_EMAIL and a unique ADMIN_PASSWORD of at least 16 characters");
@@ -16,6 +21,23 @@ async function main() {
     const user = await prisma.user.upsert({where:{email},update:{},create:{email,tenantId:tenant.id,fullName:"ISP administrator",role:"ADMIN",passwordHash:await bcrypt.hash(password,12)}});
     if (user.tenantId !== tenant.id || user.role !== "ADMIN") throw new Error("Existing administrator belongs to a different tenant");
     console.log("ISP administrator initialized. Tenant ID:", tenant.id);
+    if (lab) {
+      let router = await prisma.router.findFirst({where:{tenantId:tenant.id,host:"simulated-router.local"}});
+      if (!router) router = await prisma.router.create({data:{tenantId:tenant.id,name:"SIMULATED — laptop lab",host:"simulated-router.local",
+        apiUsername:"simulator",apiPasswordEnc:"SIMULATOR_ONLY",pppLocalAddress:"10.42.0.1",pppRemotePool:"lab-pool",
+        hotspotServer:"lab-hotspot",hotspotLoginUrl:"https://simulated-router.local/login"}});
+      for (const plan of [
+        {name:"Lab PPPoE 1 minute",authMode:"PPPOE" as const,validityMinutes:1,price:50},
+        {name:"Lab Hotspot 1 minute",authMode:"HOTSPOT" as const,validityMinutes:1,price:50},
+      ]) {
+        const prior=await prisma.package.findFirst({where:{tenantId:tenant.id,name:plan.name}});
+        if (!prior) await prisma.package.create({data:{...plan,tenantId:tenant.id,type:"HOURLY",downloadSpeedKbps:10000,uploadSpeedKbps:2000,deviceLimit:1}});
+      }
+      if (!await prisma.customer.findFirst({where:{tenantId:tenant.id,fullName:"Lab Subscriber"}}))
+        await prisma.customer.create({data:{tenantId:tenant.id,fullName:"Lab Subscriber",phone:"254700000001",status:"ACTIVE"}});
+      console.log("Lab hotspot URL: http://localhost:8080/hotspot/login?router="+router.id);
+      console.log("For Paystack test checkout use the printed Tenant ID as PAYSTACK_TENANT_ID.");
+    }
     return;
   }
   console.log("Seeding database...");

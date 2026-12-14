@@ -6,7 +6,7 @@ import { asyncHandler, ApiError } from "../../utils/apiError";
 import { authLimiter, paymentLimiter } from "../../middleware/rateLimiter";
 import { decryptSecret } from "../../utils/crypto";
 import { accountInclude, publicAccount } from "./access.service";
-import { startStk } from "../payments/settlement.service";
+import { startPaystack } from "../payments/paystack.service";
 export const portalRouter = Router();
 
 const credentials = z.object({username: z.string().min(1).max(100), password: z.string().min(1).max(100)});
@@ -21,15 +21,14 @@ async function authenticate(body: unknown) {
 
 portalRouter.post("/lookup", authLimiter, asyncHandler(async (req, res) => {
   const a = await authenticate(req.body);
-  const payments = await prisma.payment.findMany({where: {accessAccountId:a.id}, orderBy: {createdAt:"desc"}, take: 20, select:{id:true, amount:true, status:true, method:true, createdAt:true, mpesaReceiptNumber:true}});
+  const payments = await prisma.payment.findMany({where: {accessAccountId:a.id}, orderBy: {createdAt:"desc"}, take: 20, select:{id:true, amount:true, status:true, method:true, createdAt:true, mpesaReceiptNumber:true,externalReference:true}});
   res.set("Cache-Control","no-store").json({data: {...publicAccount(a), payments}});
 }));
 
 portalRouter.post("/renew", authLimiter, paymentLimiter, asyncHandler(async (req, res) => {
   const a = await authenticate(req.body);
-  const {phone} = z.object({phone:z.string().min(9).max(20)}).parse(req.body);
+  const {email} = z.object({email:z.string().email().max(254)}).parse(req.body);
   if (a.suspended || a.customer.status !== "ACTIVE" || !["ACTIVE","TRIAL"].includes(a.router.tenant.status))
     throw ApiError.forbidden("Contact your ISP before renewing this connection");
-  const payment = await startStk(a,phone);
-  res.status(202).json({data:{paymentId:payment.id}});
+  res.status(202).json({data:await startPaystack(a.id,a.customer.tenantId,email,"portal")});
 }));

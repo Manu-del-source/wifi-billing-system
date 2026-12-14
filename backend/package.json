@@ -13,7 +13,7 @@
     "prisma:studio": "prisma studio",
     "prisma:seed": "node --import tsx prisma/seed.ts",
     "lint": "eslint src --ext .ts",
-    "test": "node --import tsx --test tests/access.test.ts",
+    "test": "node --import tsx --test tests/access.test.ts tests/paystack.test.ts",
     "test:integration": "node --import tsx --test tests/integration.test.ts"
   },
   "dependencies": {
