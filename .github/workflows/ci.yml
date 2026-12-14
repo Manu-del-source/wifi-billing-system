@@ -41,6 +41,8 @@ jobs:
       - run: npm test
       - run: npm run test:integration
       - run: npm run build
+      - name: Build and smoke-check backend Docker runtime
+        run: docker build -t sokoni-backend-ci .
   frontend:
     runs-on: ubuntu-latest
     defaults:
