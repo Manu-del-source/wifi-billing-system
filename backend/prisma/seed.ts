@@ -24,10 +24,11 @@ async function main() {
     if (lab) {
       let router = await prisma.router.findFirst({where:{tenantId:tenant.id,host:"simulated-router.local"}});
       if (!router) router = await prisma.router.create({data:{tenantId:tenant.id,name:"SIMULATED — laptop lab",host:"simulated-router.local",
-        apiUsername:"simulator",apiPasswordEnc:"SIMULATOR_ONLY",pppLocalAddress:"10.42.0.1",pppRemotePool:"lab-pool",
+        apiUsername:"simulator",apiPasswordEnc:"SIMULATOR_ONLY",pppLocalAddress:"10.42.0.1",pppRemotePool:"lab-pool",pppRenewalEnabled:true,
         hotspotServer:"lab-hotspot",hotspotLoginUrl:"https://simulated-router.local/login"}});
       for (const plan of [
         {name:"Lab PPPoE 1 minute",authMode:"PPPOE" as const,validityMinutes:1,price:50},
+        {name:"Lab PPPoE 5 minutes",authMode:"PPPOE" as const,validityMinutes:5,price:100},
         {name:"Lab Hotspot 1 minute",authMode:"HOTSPOT" as const,validityMinutes:1,price:50},
       ]) {
         const prior=await prisma.package.findFirst({where:{tenantId:tenant.id,name:plan.name}});
@@ -35,6 +36,7 @@ async function main() {
       }
       if (!await prisma.customer.findFirst({where:{tenantId:tenant.id,fullName:"Lab Subscriber"}}))
         await prisma.customer.create({data:{tenantId:tenant.id,fullName:"Lab Subscriber",phone:"254700000001",status:"ACTIVE"}});
+      console.log("Lab PPPoE renewal URL: http://localhost:8080/renew?router="+router.id);
       console.log("Lab hotspot URL: http://localhost:8080/hotspot/login?router="+router.id);
       console.log("For Paystack test checkout use the printed Tenant ID as PAYSTACK_TENANT_ID.");
     }

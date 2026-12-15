@@ -138,3 +138,67 @@ test("signed webhook only schedules verification and rejects altered body",async
   assert.ok(stored.nextVerificationAt);
   assert.equal(await prisma.subscription.count({where:{paymentId:p.id}}),0);
 });
+
+test("renewal login requires phone and password, scoped token and router; never exposes credentials",async()=>{
+  const {decryptSecret}=await import("../src/utils/crypto");
+  const account=await prisma.accessAccount.findUniqueOrThrow({where:{id:accountId}});
+  const password=decryptSecret(account.passwordEnc);
+  await prisma.customer.update({where:{id:customerId},data:{phone:"+254 712 345 678"}});
+  const endpoint=`/renewal/${routerId}`;
+  const bad=await post(endpoint+"/lookup",{phone:"0712345678",password:"wrong"});
+  const unknown=await post(endpoint+"/lookup",{phone:"0712345000",password});
+  assert.equal(bad.status,401);assert.equal(unknown.status,401);
+  const res=await post(endpoint+"/lookup",{phone:"0712 345 678",password});
+  assert.equal(res.status,200);
+  const {data}=await res.json() as {data:{token:string;plans:{id:string}[];password?:string;username?:string}};
+  assert.ok(data.plans.some(p=>p.id===pkgId));
+  assert.equal(data.password,undefined);assert.equal(data.username,undefined);
+  assert.equal((await post(endpoint+"/status",{token:data.token+"tampered"})).status,401);
+  const otherRouter=await prisma.router.findFirstOrThrow({where:{tenantId:otherId}});
+  assert.equal((await post(`/renewal/${otherRouter.id}/status`,{token:data.token})).status,401);
+  assert.equal((await post(endpoint+"/status",{token:data.token})).status,200);
+  assert.equal((await post(endpoint+"/checkout",{token:data.token,packageId:otherId,email:"test@example.test"})).status,400);
+});
+
+test("selected renewal duration is verified at checkout and settlement restores simulated PPPoE",async()=>{
+  process.env.ROUTER_SIMULATOR="true";
+  process.env.PAYSTACK_MODE="test";process.env.PAYSTACK_SECRET_KEY="sk_test_fake";
+  process.env.PAYSTACK_TENANT_ID=tenantId;process.env.PAYSTACK_RETURN_ORIGIN="http://localhost:8080";
+  const {startPaystack,verifyPaystack}=await import("../src/modules/payments/paystack.service");
+  const {reconcileOne}=await import("../src/modules/access/access.service");
+  await prisma.router.update({where:{id:routerId},data:{host:"simulated-router.local",pppRenewalEnabled:true}});
+  await prisma.accessAccount.update({where:{id:accountId},data:{expiresAt:new Date(Date.now()-1000),nextSyncAt:new Date()}});
+  // Prior webhook test left a deliberately pending intent; mark it failed for this isolated checkout.
+  await prisma.payment.updateMany({where:{accessAccountId:accountId,method:"PAYSTACK",status:{in:["PENDING","PROCESSING"]}},data:{status:"FAILED",nextVerificationAt:null}});
+  await reconcileOne(accountId);
+  const restricted=await prisma.accessAccount.findUniqueOrThrow({where:{id:accountId}});
+  assert.equal(restricted.enabledOnRouter,false);assert.equal(restricted.renewalOnlyOnRouter,true);
+  const alt=await prisma.package.create({data:{tenantId,name:"Longer renewal",type:"DAILY",authMode:"PPPOE",price:125,validityMinutes:120,downloadSpeedKbps:10000,uploadSpeedKbps:2000}});
+  const faster=await prisma.package.create({data:{tenantId,name:"Different speed",type:"DAILY",authMode:"PPPOE",price:125,validityMinutes:120,downloadSpeedKbps:20000,uploadSpeedKbps:2000}});
+  let requests=0;
+  const init:NonNullable<Parameters<typeof startPaystack>[5]>=async(_key,payload)=>{
+    requests++;assert.equal(payload.amount,12500);assert.equal(payload.currency,"KES");assert.match(payload.callback_url,/\/renew\?router=/);
+    return {status:true,data:{reference:payload.reference,authorization_url:"https://checkout.paystack.com/lab"}};
+  };
+  await assert.rejects(startPaystack(accountId,tenantId,"test@example.test","renewal",faster.id,init),/speed/);
+  const created=await startPaystack(accountId,tenantId,"test@example.test","renewal",alt.id,init);
+  const resumed=await startPaystack(accountId,tenantId,"test@example.test","renewal",alt.id,init);
+  assert.equal(created.paymentId,resumed.paymentId);assert.equal(requests,1);
+  await assert.rejects(startPaystack(accountId,tenantId,"test@example.test","renewal",pkgId,init),/pending/);
+  const p=await prisma.payment.findUniqueOrThrow({where:{id:created.paymentId}});
+  assert.equal(p.accessPackageId,alt.id);assert.equal(p.accessMinutes,120);
+  const verify=async()=>({status:true,data:{reference:p.paystackReference!,status:"success",amount:12500,currency:"KES",domain:"test"}});
+  await Promise.all([verifyPaystack(p,verify),verifyPaystack(p,verify)]);
+  const purchase=await prisma.subscription.findMany({where:{paymentId:p.id}});
+  assert.equal(purchase.length,1);assert.equal(purchase[0].packageId,alt.id);
+  const credited=await prisma.accessAccount.findUniqueOrThrow({where:{id:accountId}});
+  assert.equal(credited.packageId,pkgId);assert.ok(credited.expiresAt!.getTime()>Date.now()+119*60_000);
+  await reconcileOne(accountId);
+  const restored=await prisma.accessAccount.findUniqueOrThrow({where:{id:accountId}});
+  assert.equal(restored.enabledOnRouter,true);assert.equal(restored.renewalOnlyOnRouter,false);
+  await prisma.accessAccount.update({where:{id:accountId},data:{suspended:true,nextSyncAt:new Date()}});
+  await reconcileOne(accountId);
+  const suspended=await prisma.accessAccount.findUniqueOrThrow({where:{id:accountId}});
+  assert.equal(suspended.enabledOnRouter,false);assert.equal(suspended.renewalOnlyOnRouter,false);
+  delete process.env.ROUTER_SIMULATOR;
+});

@@ -3,7 +3,7 @@ import { Prisma, AccessMode } from "@prisma/client";
 import { prisma } from "../../config/prisma";
 import { encryptSecret, decryptSecret } from "../../utils/crypto";
 import { ApiError } from "../../utils/apiError";
-import { validatePlan, extendExpiry, shouldEnable } from "./access.policy";
+import { validatePlan, extendExpiry, shouldEnable, shouldRestrictForRenewal } from "./access.policy";
 import { provisionAccess, isSimulatedRouter } from "../routers/mikrotik.service";
 import { logger } from "../../utils/logger";
 
@@ -37,13 +37,13 @@ export async function lockAccount(tx: Prisma.TransactionClient, id: string) {
   return tx.accessAccount.findUniqueOrThrow({where: {id}, include: accountInclude});
 }
 
-export async function creditAccess(tx: Prisma.TransactionClient, accountId: string, minutes: number, paymentId?: string) {
+export async function creditAccess(tx: Prisma.TransactionClient, accountId: string, minutes: number, paymentId?: string, purchasedPackageId?: string | null) {
   const account = await lockAccount(tx, accountId);
   const now = new Date();
   const expiresAt = extendExpiry(account.expiresAt, minutes, now);
   await tx.subscription.updateMany({where: {accessAccountId: account.id, isActive: true}, data: {isActive: false}});
   await tx.subscription.create({data: {accessAccountId: account.id, customerId: account.customerId,
-    packageId: account.packageId, expiresAt, paymentId}});
+    packageId: purchasedPackageId ?? account.packageId, expiresAt, paymentId}});
   await tx.accessAccount.update({where: {id: account.id}, data: {expiresAt, nextSyncAt: now}});
 }
 
@@ -55,15 +55,18 @@ export async function reconcileOne(id: string) {
     const now = new Date();
     if (a.nextSyncAt > now) return;
     const enabled = shouldEnable(a, now);
+    const approvedRouters = (process.env.PPPOE_RENEWAL_APPROVED_ROUTERS ?? "").split(",").map(v=>v.trim());
+    const renewalOnly = shouldRestrictForRenewal(a,now) && a.router.pppRenewalEnabled &&
+      (isSimulatedRouter(a.router.host) || approvedRouters.includes(a.router.id));
     try {
       await provisionAccess(a.router, {
         id: a.id, username: a.username, password: decryptSecret(a.passwordEnc), mode: a.mode,
-        enabled, downloadKbps: a.package.downloadSpeedKbps ?? 0, uploadKbps: a.package.uploadSpeedKbps ?? 0,
+        enabled, renewalOnly, downloadKbps: a.package.downloadSpeedKbps ?? 0, uploadKbps: a.package.uploadSpeedKbps ?? 0,
         deviceLimit: a.package.deviceLimit,
         remainingSeconds: Math.max(1, Math.floor(((a.expiresAt?.getTime() ?? 0) - now.getTime()) / 1000)),
       });
       const nextSyncAt = new Date(Math.min(now.getTime() + 300_000, enabled ? a.expiresAt!.getTime() : Infinity));
-      await tx.accessAccount.update({where: {id}, data: {enabledOnRouter: enabled, lastSyncedAt: now, syncError: null, nextSyncAt}});
+      await tx.accessAccount.update({where: {id}, data: {enabledOnRouter: enabled, renewalOnlyOnRouter: renewalOnly, lastSyncedAt: now, syncError: null, nextSyncAt}});
       if (a.expiresAt && a.expiresAt <= now) {
         await tx.subscription.updateMany({where: {accessAccountId: id, isActive: true}, data: {isActive: false}});
       }
@@ -87,5 +90,5 @@ export function publicAccount(a: Prisma.AccessAccountGetPayload<{include: typeof
   return {id: a.id, simulated:isSimulatedRouter(a.router.host), username: a.username, mode: a.mode, customer: {id: a.customer.id, fullName: a.customer.fullName},
     router: {id: a.router.id, name: a.router.name}, package: {id: a.package.id, name: a.package.name, price: a.package.price},
     expiresAt: a.expiresAt, suspended: a.suspended, enabledOnRouter: a.enabledOnRouter,
-    eligible: shouldEnable(a, new Date()), lastSyncedAt: a.lastSyncedAt, syncError: a.syncError};
+    eligible: shouldEnable(a, new Date()), renewalOnlyOnRouter:a.renewalOnlyOnRouter, lastSyncedAt: a.lastSyncedAt, syncError: a.syncError};
 }

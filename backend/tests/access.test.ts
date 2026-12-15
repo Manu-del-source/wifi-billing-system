@@ -74,3 +74,31 @@ test("never alters a local user it does not own",async()=>{
   await assert.rejects(applyAccess(api,router,{...base,mode:"PPPOE"}),/collision/);
   assert.equal(api.calls.filter(([c])=>c.endsWith("/set")||c.endsWith("/add")).length,0);
 });
+
+test("expired PPPoE switches only to a preconfigured isolated profile and renewal reauthenticates",async()=>{
+  const api=new RouterFake(),params={...base,mode:"PPPOE" as const};
+  const restrictedProfile={".id":"99",name:"sokoni-renewal","interface-list":"sokoni-renewal","use-ipv6":"no","use-mpls":"no","only-one":"yes","remote-address":"blocked-pool","local-address":"10.2.0.1"};
+  api.rows.set("/ppp/profile",[restrictedProfile]);
+  await applyAccess(api,router,params);
+  api.rows.set("/ppp/active",[{".id":"1",name:base.username},{".id":"2",name:"someone-else"}]);
+  await applyAccess(api,router,{...params,enabled:false,renewalOnly:true});
+  assert.equal(api.rows.get("/ppp/secret")![0].profile,"sokoni-renewal");
+  assert.equal(api.rows.get("/ppp/secret")![0].disabled,"no");
+  assert.equal(api.rows.get("/ppp/active")!.length,1);
+  api.rows.get("/ppp/active")!.push({".id":"3",name:base.username});
+  await applyAccess(api,router,params);
+  assert.equal(api.rows.get("/ppp/secret")![0].profile,"sn-"+base.id);
+  assert.equal(api.rows.get("/ppp/active")!.length,1);
+  assert.deepEqual(api.rows.get("/ppp/profile")![0],restrictedProfile);
+});
+test("missing or unsafe renewal profile fails closed; hotspot cannot use PPPoE renewal",async()=>{
+  const api=new RouterFake(),params={...base,mode:"PPPOE" as const};
+  await applyAccess(api,router,params);
+  api.rows.set("/ppp/active",[{".id":"1",name:base.username}]);
+  await assert.rejects(applyAccess(api,router,{...params,enabled:false,renewalOnly:true}),/unsafe/);
+  assert.equal(api.rows.get("/ppp/secret")![0].disabled,"yes");
+  assert.equal(api.rows.get("/ppp/active")!.length,0);
+  await applyAccess(api,router,{...params,mode:"HOTSPOT"});
+  await applyAccess(api,router,{...params,mode:"HOTSPOT",enabled:false,renewalOnly:true});
+  assert.equal(api.rows.get("/ip/hotspot/user")![0].disabled,"yes");
+});

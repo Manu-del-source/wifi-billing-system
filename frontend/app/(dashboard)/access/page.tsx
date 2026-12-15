@@ -8,7 +8,7 @@ import { formatDate, formatKes } from "@/lib/utils";
 type Customer = {id: string; fullName: string; tenantId: string; status: string};
 type RouterDevice = {id: string; name: string; pppLocalAddress?: string; pppRemotePool?: string; hotspotServer?: string; hotspotLoginUrl?: string};
 type Plan = {id: string; name: string; authMode: string; price: string; deviceLimit: number; validityMinutes?: number; isActive: boolean};
-type Account = {simulated?:boolean;id: string; username: string; mode: string; customer: {fullName: string}; router: {name: string}; package: {name: string; price: string}; expiresAt?: string; suspended: boolean; enabledOnRouter: boolean; eligible: boolean; syncError?: string; lastSyncedAt?: string};
+type Account = {simulated?:boolean;renewalOnlyOnRouter?:boolean;id: string; username: string; mode: string; customer: {fullName: string}; router: {name: string}; package: {name: string; price: string}; expiresAt?: string; suspended: boolean; enabledOnRouter: boolean; eligible: boolean; syncError?: string; lastSyncedAt?: string};
 type Credentials = {username: string; password: string};
 const errorMessage = (e: unknown) => (e as {response?: {data?: {error?: string}}})?.response?.data?.error || "Request failed. Try again.";
 
@@ -74,7 +74,7 @@ export default function AccessPage() {
             <td className="p-2 py-4"><p className="font-medium">{a.customer.fullName}</p><p className="font-mono text-xs opacity-60">{a.username}</p></td>
             <td><Badge>{a.mode}</Badge><p className="mt-1 text-xs">{a.router.name}</p></td>
             <td>{a.package.name}<p className="text-xs opacity-70">{a.expiresAt ? formatDate(a.expiresAt) : "Not paid"}</p></td>
-            <td><Badge tone={a.syncError ? "danger" : a.eligible && a.enabledOnRouter ? "success" : "warning"}>{a.syncError ? "Sync failed" : a.eligible ? a.enabledOnRouter ? (a.simulated ? "Simulated enabled" : "Enabled") : "Provisioning" : a.enabledOnRouter ? "Disabling" : a.suspended ? "Suspended" : "Inactive"}</Badge>{a.syncError && <p className="max-w-44 text-xs text-danger">{a.syncError}</p>}</td>
+            <td><Badge tone={a.syncError ? "danger" : a.eligible && a.enabledOnRouter ? "success" : "warning"}>{a.syncError ? "Sync failed" : a.eligible ? a.enabledOnRouter ? (a.simulated ? "Simulated enabled" : "Enabled") : "Provisioning" : a.enabledOnRouter ? "Disabling" : a.suspended ? "Suspended" : a.renewalOnlyOnRouter ? "Renewal access only" : "Inactive"}</Badge>{a.syncError && <p className="max-w-44 text-xs text-danger">{a.syncError}</p>}</td>
             <td><div className="flex flex-wrap gap-1"><Button size="sm" variant="outline" onClick={() => reveal(a.id)}>Credentials</Button><Button size="sm" variant="outline" onClick={() => change(a.id, !a.suspended)}>{a.suspended ? "Resume" : "Suspend"}</Button></div></td>
           </tr>)}
         </tbody></table>{!accounts.length && <p className="py-8 text-center text-sm opacity-60">No subscriber connections yet.</p>}</div>

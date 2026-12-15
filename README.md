@@ -292,3 +292,98 @@ PostgreSQL service. It never deploys to an ISP or payment provider.
   enforcement and production-scale/load testing are not implemented by this
   update. Do not rely on session timeout alone for expired customers while the
   host is offline. Live deployment remains blocked until network acceptance.
+
+## PPPoE expired-customer renewal portal
+
+The customer-facing page is `/renew?router=<router-id>`. The **Routers &
+Network** dashboard includes the link for each configured PPPoE router. Hotspot
+customers still use their separate hotspot portal. The new page:
+
+- Identifies the connection with the registered Kenyan mobile number **and
+  network password**. Phone-only lookup would expose subscriber information;
+  we do not require a paid SMS provider in the laptop lab. The ISP must give
+  the subscriber their network password privately. A future OTP service may
+  replace it; OTP is not implemented.
+- Offers compatible active fixed-duration PPPoE/Both packages at the
+  customer's existing contracted download/upload speed. Customers can buy a
+  different duration, but not change their bandwidth tier. The assigned package
+  remains their default; the selected purchase's package, price and minutes are
+  recorded separately. The server determines the amount and entitlement.
+- Uses Paystack hosted checkout; the return page checks the stored payment
+  and router status. Browser redirects never grant access. If the captive
+  mini-browser does not retain the session when opening checkout externally,
+  reopen the renewal link, authenticate again and check the connection.
+- Shows **Renewal access only** separately from paid service in the admin
+  connections view. This is the last successfully applied router state, not
+  proof of actual packet filtering.
+
+### Test on your laptop (existing lab database)
+
+After merging this update, rebuild the existing lab without removing its volumes:
+
+```bash
+git pull --ff-only origin main
+sudo docker compose -p sokoni-lab -f docker-compose.yml -f compose.lab.yml up -d --build
+sudo docker compose -p sokoni-lab -f docker-compose.yml -f compose.lab.yml exec backend npm run prisma:seed
+sudo docker compose -p sokoni-lab -f docker-compose.yml -f compose.lab.yml restart nginx
+```
+
+The seed is idempotent and adds a five-minute PPPoE package at the same test
+speed. In the admin **Routers & Network** tab, enable restricted PPPoE renewal
+in the simulated router's Access settings (new seeded routers enable this by
+default). Open **PPPoE renewal portal**. Create a PPPoE connection for the lab
+subscriber using the one-minute plan, record and approve a test manual payment,
+and wait until expiry. Verify the admin view shows renewal-only, then enter the
+subscriber's registered phone and network password on the renewal page.
+Choose a duration and use only Paystack test mode. After provider verification
+the simulated paid profile should return. The simulator cannot test traffic,
+DNS, captive detection, NAT or firewall behavior.
+
+### Physical RouterOS renewal access — operator acceptance required
+
+**Disabled by default on physical routers.** The application deliberately does
+not install a firewall, change routing or intercept HTTPS automatically. The
+network operator must first create and test an isolated PPP profile called
+`sokoni-renewal`. It must use its own non-overlapping address pool (different
+from the paid PPPoE pool), valid local address, an interface list named
+`sokoni-renewal`, `only-one=yes`, `use-ipv6=no`, `use-mpls=no`, and no
+bridge attachment. Use a bounded rate limit appropriate for renewal traffic.
+The application checks these profile fields, switches expired previously-paid
+PPPoE users to that profile, disconnects old paid sessions, and restores the
+paid profile only after payment/renewal. A missing/unsafe profile leaves the
+managed secret disabled and schedules a retry.
+
+The profile does not itself restrict internet traffic. Configure firewall rules
+**in an isolated router lab first**, using the interface list and dedicated
+pool on your own equipment. Before enabling:
+
+1. Allow the restricted profile to use only the necessary dedicated DNS
+   resolver and HTTPS billing origin plus the exact approved payment-channel
+   dependencies. Avoid broad shared CDN IP allowances or unrestricted DNS
+   forwarding; ensure the resolver cannot be used as an arbitrary tunnel.
+2. Block all other forwarding and management access from renewal subscribers,
+   including inter-subscriber routes and IPv6. Make these restrictions effective
+   before any general established/related or FastTrack rules; check both
+   directions, connection tracking, alternate VLAN paths and router services.
+3. Configure a reachable renewal hostname with valid TLS and a trusted billing
+   origin. If desired, configure a separate HTTP captive-detection redirect to
+   `/renew?router=<router-id>` on that origin for restricted subscribers.
+   Ordinary HTTPS cannot be transparently redirected without TLS errors; do
+   not intercept or impersonate other sites. Captive popups are
+   client-dependent; provide a direct renewal URL as fallback.
+4. Test from real expired PPPoE clients on the target RouterOS version: access
+   to renewal and supported Paystack channels works without mobile data; all
+   other internet, management, IPv6 and lateral traffic is denied; paid
+   clients are unaffected. Test reconnects, suspended/deactivated customers,
+   payment failure and restoration. Document the exact production topology.
+5. Only after passing those checks, put this router's exact UUID in
+   `PPPOE_RENEWAL_APPROVED_ROUTERS` in the private backend environment and
+   recreate the backend. Then enable restricted PPPoE renewal under that
+   router's Access settings. If the guard is absent, physical accounts remain
+   disabled at expiry. Revoke approval and turn off the setting if firewall
+   isolation changes or fails.
+
+Automatic captive-detection redirects, real packet filtering, live Paystack
+channel reachability, and offline absolute expiry on the router are not
+verified by the software tests. Do not enable this on a customer network until
+the above physical acceptance tests pass.

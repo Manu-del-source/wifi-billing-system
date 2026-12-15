@@ -41,7 +41,7 @@ export async function completePayment(id: string, patch: Prisma.PaymentUpdateMan
     if (!p.accessAccountId || !p.accessMinutes) throw ApiError.conflict("Payment is not linked to a billable access account");
     const result = await tx.payment.updateMany({where: {id, status: {in: allowFailedPaystack && p.method === "PAYSTACK" ? ["PENDING", "PROCESSING", "FAILED"] : ["PENDING", "PROCESSING"]}}, data: {...patch, status: "COMPLETED", nextVerificationAt: null}});
     if (!result.count) return false;
-    await creditAccess(tx, p.accessAccountId, p.accessMinutes, p.id);
+    await creditAccess(tx, p.accessAccountId, p.accessMinutes, p.id, p.accessPackageId);
     return true;
   });
 }

@@ -23,3 +23,19 @@ export function shouldEnable(account: { suspended: boolean; expiresAt: Date | nu
     ["ACTIVE", "TRIAL"].includes(account.router.tenant.status) &&
     !!account.expiresAt && account.expiresAt > now;
 }
+
+/** Self-service can buy a different duration at the same contracted speed.
+ * A bandwidth change requires a separate commercial/admin workflow. */
+export function validateRenewalPlan(current: Package, selected: Package) {
+  validatePlan(selected, "PPPOE");
+  if (selected.tenantId !== current.tenantId || selected.downloadSpeedKbps !== current.downloadSpeedKbps ||
+      selected.uploadSpeedKbps !== current.uploadSpeedKbps || selected.deviceLimit !== current.deviceLimit ||
+      !selected.price.gt(0)) throw ApiError.badRequest("Choose a renewal package for your current connection speed");
+}
+
+export function shouldRestrictForRenewal(account: {mode: AccessMode; suspended:boolean; expiresAt:Date|null;
+  customer:{status:string}; router:{tenant:{status:string}}}, now:Date) {
+  return account.mode === "PPPOE" && !account.suspended && account.customer.status === "ACTIVE" &&
+    ["ACTIVE","TRIAL"].includes(account.router.tenant.status) &&
+    !!account.expiresAt && account.expiresAt <= now;
+}
