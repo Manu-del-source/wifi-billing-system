@@ -23,6 +23,7 @@ const routerSchema = z.object({
   vlanId: z.number().int().optional(),
   pppLocalAddress: z.string().ip({version: "v4"}).optional(),
   pppRemotePool: z.string().min(1).max(64).optional(),
+  pppRenewalEnabled:z.boolean().optional(),
   hotspotServer: z.string().min(1).max(64).optional(),
   hotspotLoginUrl: z.string().url().refine(value => {
     const url = new URL(value);
@@ -39,7 +40,7 @@ routersRouter.get(
       where: tenantId ? { tenantId } : {},
       select: {
         id: true, name: true, vendor: true, host: true, apiPort: true, status: true,
-        lastSeenAt: true, branchId: true, vlanId: true, createdAt: true, useTls: true, pppLocalAddress: true, pppRemotePool: true, hotspotServer: true, hotspotLoginUrl: true,
+        lastSeenAt: true, branchId: true, vlanId: true, createdAt: true, useTls: true, pppLocalAddress: true, pppRemotePool: true, pppRenewalEnabled: true, hotspotServer: true, hotspotLoginUrl: true,
         // apiPasswordEnc intentionally excluded from responses
       },
       orderBy: { createdAt: "desc" },
@@ -70,6 +71,7 @@ routersRouter.post(
         vlanId: body.vlanId,
         pppLocalAddress: body.pppLocalAddress,
         pppRemotePool: body.pppRemotePool,
+        pppRenewalEnabled:mikrotik.isSimulatedRouter(body.host) && !!body.pppRenewalEnabled,
         hotspotServer: body.hotspotServer,
         hotspotLoginUrl: body.hotspotLoginUrl,
       },
@@ -81,7 +83,12 @@ routersRouter.post(
 
 routersRouter.patch("/:id/access-settings", requireRole("SUPER_ADMIN", "ADMIN"), asyncHandler(async (req, res) => {
   const tenantId = scopeToTenant(req);
-  const settings = routerSchema.pick({pppLocalAddress: true, pppRemotePool: true, hotspotServer: true, hotspotLoginUrl: true}).parse(req.body);
+  const settings = routerSchema.pick({pppLocalAddress: true, pppRemotePool: true, pppRenewalEnabled: true, hotspotServer: true, hotspotLoginUrl: true}).parse(req.body);
+  const router=await prisma.router.findFirst({where:{id:req.params.id,...(tenantId?{tenantId}:{})}});
+  if (!router) throw ApiError.notFound("Router not found");
+  if(settings.pppRenewalEnabled && !mikrotik.isSimulatedRouter(router.host) &&
+    !(process.env.PPPOE_RENEWAL_APPROVED_ROUTERS??"").split(",").map(v=>v.trim()).includes(router.id))
+      throw ApiError.badRequest("Complete the physical renewal firewall acceptance checks and approve this router in the backend configuration first");
   const result = await prisma.router.updateMany({where: {id: req.params.id, ...(tenantId ? {tenantId} : {})}, data: settings});
   if (!result.count) throw ApiError.notFound("Router not found");
   await prisma.accessAccount.updateMany({where: {routerId: req.params.id}, data: {nextSyncAt: new Date()}});

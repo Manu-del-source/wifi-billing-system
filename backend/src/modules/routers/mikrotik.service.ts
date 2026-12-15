@@ -147,7 +147,7 @@ type ManagedRouter = RouterConnectionInfo & {
 };
 type AccessConfiguration = {
   id: string; username: string; password: string; mode: "HOTSPOT" | "PPPOE";
-  enabled: boolean; downloadKbps: number; uploadKbps: number; deviceLimit: number; remainingSeconds: number;
+  enabled: boolean; renewalOnly?:boolean; downloadKbps: number; uploadKbps: number; deviceLimit: number; remainingSeconds: number;
 };
 type RouterWrite = { write(command: string, args?: string[]): ReturnType<RouterOSAPI["write"]> };
 
@@ -180,13 +180,37 @@ export async function applyAccess(api: RouterWrite, info: ManagedRouter, params:
       for (const cookie of cookies) await api.write("/ip/hotspot/cookie/remove", [`=.id=${cookie[".id"]}`]);
     }
   };
-  if (!params.enabled) {
+  const renewalProfile = "sokoni-renewal";
+  const disable = async () => {
     if (user) {
       await api.write(`${userPath}/set`, [`=.id=${user[".id"]}`, "=disabled=yes"]);
       await disconnect();
     }
+  };
+  if (!params.enabled) {
+    if (hotspot || !params.renewalOnly) { await disable(); return; }
+
+    // Revoke the old paid session before changing authentication profiles.
+    if (user && user.profile !== renewalProfile) await disable();
+    // This profile is deliberately operator-created: the app does not make
+    // potentially unsafe changes to live firewall/NAT/DNS rule ordering.
+    const profiles = await api.write("/ppp/profile/print", [`?name=${renewalProfile}`]);
+    const restricted = profiles[0];
+    const isNo = (value:unknown) => value === "no" || value === "false" || value === false;
+    const isYes = (value:unknown) => value === "yes" || value === "true" || value === true;
+    if (profiles.length !== 1 || restricted["interface-list"] !== renewalProfile ||
+        !isNo(restricted["use-ipv6"]) || !isNo(restricted["use-mpls"]) || !isYes(restricted["only-one"]) ||
+        !restricted["remote-address"] || restricted["remote-address"] === info.pppRemotePool ||
+        !restricted["local-address"] || restricted.bridge ||
+        (user && (user["remote-address"] || user["local-address"] || user["remote-ipv6-prefix"]))) {
+      await disable();
+      throw new Error("Restricted renewal profile is missing or unsafe");
+    }
+    await upsert(userPath, params.username, [`=password=${params.password}`, `=profile=${renewalProfile}`, "=service=pppoe", "=disabled=no"]);
     return;
   }
+  // The CPE must reauthenticate with the paid profile after renewal.
+  if (!hotspot && user?.profile === renewalProfile) await disable();
   if (params.downloadKbps <= 0 || params.uploadKbps <= 0) throw new Error("Invalid speed limits");
   if (hotspot ? !info.hotspotServer : (!info.pppLocalAddress || !info.pppRemotePool))
     throw new Error("Router access configuration is incomplete");

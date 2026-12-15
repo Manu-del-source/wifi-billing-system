@@ -4,7 +4,7 @@ import { Payment, Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma";
 import { ApiError } from "../../utils/apiError";
 import { lockAccount } from "../access/access.service";
-import { validatePlan } from "../access/access.policy";
+import { validatePlan, validateRenewalPlan } from "../access/access.policy";
 import { completePayment } from "./settlement.service";
 import { logger } from "../../utils/logger";
 
@@ -42,8 +42,12 @@ export function checkoutUrl(value: unknown): string | undefined {
 const api = (key: string) => axios.create({baseURL: "https://api.paystack.co", timeout: 15000,
   maxRedirects: 0, headers: {Authorization: `Bearer ${key}`}});
 
-type ReturnPage = "staff" | "portal" | "hotspot";
-export async function startPaystack(accountId: string, tenantId: string, email: string, page: ReturnPage) {
+type ReturnPage = "staff" | "portal" | "hotspot" | "renewal";
+type InitParams = {email:string;amount:number;currency:string;reference:string|null;callback_url:string};
+async function initialize(key:string,payload:InitParams) {
+  return (await api(key).post("/transaction/initialize",payload)).data;
+}
+export async function startPaystack(accountId: string, tenantId: string, email: string, page: ReturnPage, renewalPackageId?:string, init=initialize) {
   const cfg = config();
   if (cfg.tenantId !== tenantId) throw ApiError.badRequest("Paystack is not configured for this ISP");
   const {payment, routerId, fresh} = await prisma.$transaction(async tx => {
@@ -52,18 +56,27 @@ export async function startPaystack(accountId: string, tenantId: string, email: 
         !["ACTIVE","TRIAL"].includes(a.customer.tenant.status) || a.suspended || a.customer.status !== "ACTIVE") {
       throw ApiError.forbidden("Connection cannot be billed");
     }
-    validatePlan(a.package, a.mode);
+    let plan = a.package;
+    if (page === "renewal") {
+      if (!renewalPackageId || a.mode !== "PPPOE") throw ApiError.badRequest("Invalid PPPoE renewal");
+      const selected = await tx.package.findFirst({where:{id:renewalPackageId,tenantId}});
+      if (!selected) throw ApiError.badRequest("Renewal package is no longer available");
+      validateRenewalPlan(a.package,selected);
+      plan = selected;
+    } else validatePlan(plan,a.mode);
     if (page === "hotspot" && a.mode !== "HOTSPOT") throw ApiError.badRequest("Invalid hotspot connection");
-    minorAmount(a.package.price);
+    minorAmount(plan.price);
     const pending = await tx.payment.findFirst({where:{accessAccountId: a.id, method:"PAYSTACK",
       status:{in:["PENDING","PROCESSING"]}}, orderBy:{createdAt:"desc"}});
     if (pending) {
       if (pending.paystackMode !== cfg.mode) throw ApiError.conflict("An earlier payment needs reconciliation");
+      if (page === "renewal" && (pending.accessPackageId ?? a.packageId) !== plan.id)
+        throw ApiError.conflict("A different package payment is pending. Check its status before starting another checkout.");
       return {payment:pending, routerId:a.routerId, fresh:false};
     }
     const payment = await tx.payment.create({data:{
-      tenantId, customerId:a.customerId, accessAccountId:a.id, accessMinutes:a.package.validityMinutes,
-      amount:a.package.price, currency:"KES", method:"PAYSTACK", status:"PROCESSING",
+      tenantId, customerId:a.customerId, accessAccountId:a.id, accessMinutes:plan.validityMinutes, accessPackageId:plan.id,
+      amount:plan.price, currency:"KES", method:"PAYSTACK", status:"PROCESSING",
       paystackReference:`sn-${randomUUID()}`, paystackMode:cfg.mode,
       nextVerificationAt:new Date(Date.now()+30_000),
     }});
@@ -74,14 +87,13 @@ export async function startPaystack(accountId: string, tenantId: string, email: 
     if (!url) throw ApiError.conflict("Earlier checkout is still being reconciled. Contact the ISP if it remains pending.");
     return {paymentId:payment.id, authorizationUrl:url};
   }
-  const callback = new URL(page === "staff" ? "/payments" : page === "portal" ? "/portal" : "/hotspot/login", cfg.origin);
-  if (page === "hotspot") callback.searchParams.set("router",routerId);
+  const callback = new URL(page === "staff" ? "/payments" : page === "portal" ? "/portal" : page === "renewal" ? "/renew" : "/hotspot/login", cfg.origin);
+  if (page === "hotspot" || page === "renewal") callback.searchParams.set("router",routerId);
   let result;
   try {
-    const response = await api(cfg.key).post("/transaction/initialize",{
+    result = await init(cfg.key,{
       email, amount:minorAmount(payment.amount), currency:"KES", reference:payment.paystackReference, callback_url:callback.href,
     });
-    result = response.data;
   } catch (err) {
     // A timeout or 5xx can mean Paystack already accepted this reference.
     // Keep it pending and verify rather than creating a second charge.

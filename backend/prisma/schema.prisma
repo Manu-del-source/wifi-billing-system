@@ -426,6 +426,7 @@ model Package {
   subscriptions    Subscription[]
   accessAccounts   AccessAccount[]
   vouchers         Voucher[]
+  renewalPayments  Payment[]
 
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @updatedAt
@@ -533,6 +534,7 @@ model Router {
 
   pppLocalAddress String?
   pppRemotePool   String?
+  pppRenewalEnabled Boolean @default(false)
   hotspotServer   String?
   hotspotLoginUrl String?
 
@@ -604,6 +606,8 @@ model Payment {
   accessAccountId   String?
   accessAccount     AccessAccount? @relation(fields: [accessAccountId], references: [id])
   accessMinutes     Int?
+  accessPackageId   String?
+  accessPackage     Package? @relation(fields: [accessPackageId], references: [id], onDelete: Restrict)
   nextVerificationAt DateTime?
   subscriptions     Subscription[]
   invoice           Invoice?      @relation(fields: [invoiceId], references: [id])
@@ -738,6 +742,7 @@ model AccessAccount {
   expiresAt   DateTime?
   suspended   Boolean @default(false)
   enabledOnRouter Boolean @default(false)
+  renewalOnlyOnRouter Boolean @default(false)
   nextSyncAt  DateTime @default(now())
   lastSyncedAt DateTime?
   syncError    String?
@@ -746,6 +751,7 @@ model AccessAccount {
   subscriptions Subscription[]
 
   @@index([nextSyncAt])
+  @@index([routerId, mode])
   @@index([customerId])
   @@map("access_accounts")
 }

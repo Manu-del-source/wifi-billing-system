@@ -70,7 +70,7 @@ packagesRouter.patch(
 
     const body = packageSchema.partial().parse(req.body);
     if (Object.keys(body).some(key => !["name", "description", "sortOrder"].includes(key)) &&
-      await prisma.accessAccount.count({where: {packageId: existing.id}})) {
+      (await prisma.accessAccount.count({where: {packageId: existing.id}}) || await prisma.payment.count({where: {accessPackageId: existing.id}}))) {
       throw ApiError.conflict("This package has subscriber accounts. Create a new package instead of changing existing billing terms.");
     }
     const pkg = await prisma.package.update({ where: { id: existing.id }, data: body });

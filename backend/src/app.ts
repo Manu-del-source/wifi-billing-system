@@ -15,6 +15,7 @@ import { logger } from "./utils/logger";
 
 import { accessRouter } from "./modules/access/access.routes";
 import { hotspotRouter } from "./modules/access/hotspot.routes";
+import { renewalRouter } from "./modules/access/renewal.routes";
 import { portalRouter } from "./modules/access/portal.routes";
 import { authRouter } from "./modules/auth/auth.routes";
 import { customersRouter } from "./modules/customers/customers.routes";
@@ -58,6 +59,7 @@ export function createApp() {
   app.use("/api/access", accessRouter);
   app.use("/api/hotspot", hotspotRouter);
   app.use("/api/portal", portalRouter);
+  app.use("/api/renewal", renewalRouter);
   app.use("/api/customers", customersRouter);
   app.use("/api/packages", packagesRouter);
   app.use("/api/vouchers", vouchersRouter);

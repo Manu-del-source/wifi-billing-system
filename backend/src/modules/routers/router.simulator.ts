@@ -2,7 +2,9 @@
 // Database remains authoritative; a process restart resets these mock records.
 type Row = Record<string,string>;
 class SimulatedRouter {
-  private rows = new Map<string,Row[]>([["/system/identity",[{name:"SIMULATED — no real network"}]]]);
+  private rows = new Map<string,Row[]>([["/system/identity",[{name:"SIMULATED — no real network"}]],
+    ["/ppp/profile",[{".id":"sim-renewal",name:"sokoni-renewal","interface-list":"sokoni-renewal",
+      "use-ipv6":"no","use-mpls":"no","only-one":"yes","remote-address":"lab-renewal-pool","local-address":"10.43.0.1"}]]]);
   private nextId = 1;
   async write(command:string, args:string[]=[]):Promise<Row[]> {
     const path = command.slice(0,command.lastIndexOf("/"));
