@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
+import Link from "next/link";
+import { HelpCircle } from "lucide-react";
 import { Topbar } from "@/components/layout/topbar";
 import { Card, Button, Input, Badge } from "@/components/ui/core";
 import { api } from "@/lib/api";
@@ -24,7 +26,7 @@ export default function RoutersPage() {
   const act=async(fn:()=>Promise<void>)=>{setBusy(true);setError("");setNotice("");try{await fn();}catch(e){setError(err(e));}finally{setBusy(false);}};
   const optional=(s:Settings)=>Object.fromEntries(Object.entries(s).filter(([,v])=>v!=="" && v!==undefined));
   return <><Topbar title="Routers & Network"/><main className="space-y-5 p-4 sm:p-6">
-    <div className="flex justify-end"><Button onClick={()=>setAdding(v=>!v)}>Add MikroTik router</Button></div>
+    <div className="flex flex-wrap items-center justify-between gap-2"><Link href="/connection-help" className="inline-flex items-center gap-2 rounded-lg border border-mist-200 px-3 py-2 text-sm font-medium dark:border-ink-600"><HelpCircle size={17}/> Connection guide</Link><Button onClick={()=>setAdding(v=>!v)}>Add MikroTik router</Button></div>
     {error&&<p role="alert" className="text-danger">{error}</p>}{notice&&<p role="status" className="text-sm text-signal-600">{notice}</p>}
     {adding&&<Card><h2 className="mb-4 font-display text-lg font-semibold">Router connection</h2>
       <div className="grid gap-3 sm:grid-cols-2"><label className="text-sm">Name<Input value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label><label className="text-sm">Management hostname or IP<Input value={form.host} onChange={e=>setForm({...form,host:e.target.value})}/></label><label className="text-sm">API username<Input value={form.apiUsername} onChange={e=>setForm({...form,apiUsername:e.target.value})}/></label><label className="text-sm">API password<Input type="password" value={form.apiPassword} onChange={e=>setForm({...form,apiPassword:e.target.value})}/></label><label className="text-sm">API port<Input type="number" value={form.apiPort} onChange={e=>setForm({...form,apiPort:e.target.value})}/></label><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.useTls} onChange={e=>setForm({...form,useTls:e.target.checked,apiPort:e.target.checked?"8729":"8728"})}/> TLS certificate verification</label></div>
@@ -34,7 +36,7 @@ export default function RoutersPage() {
     {!routers.length&&<Card><p className="text-sm opacity-70">No routers configured. Add a MikroTik device to begin.</p></Card>}
     <div className="grid gap-4 md:grid-cols-2">{routers.map(r=><Card key={r.id}><div className="flex justify-between gap-2"><div><h2 className="font-semibold">{r.name}</h2><p className="font-mono text-xs opacity-70">{r.host}</p></div><Badge tone={r.status==="ONLINE"?"success":"neutral"}>{r.status}</Badge></div>
     <div className="mt-4 space-y-2 text-sm"><p>PPPoE: {r.pppLocalAddress&&r.pppRemotePool?"Configured":"Not configured"}</p><p>Hotspot: {r.hotspotServer&&r.hotspotLoginUrl?"Configured":"Not configured"}</p>{r.pppLocalAddress&&r.pppRemotePool&&<p><a className="text-signal-600 underline dark:text-signal-300" href={`/renew?router=${r.id}`} target="_blank" rel="noreferrer">Open PPPoE renewal portal</a> · {r.pppRenewalEnabled?"Restricted mode enabled":"Restricted mode off"}</p>}{r.hotspotLoginUrl&&<a className="text-signal-600 underline dark:text-signal-300 break-all" href={`/hotspot/login?router=${r.id}`} target="_blank" rel="noreferrer">Open captive portal</a>}</div>
-    <div className="mt-4 flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>act(async()=>{const{data}=await api.post(`/routers/${r.id}/test-connection`);setNotice(data.data.ok?"Router connected successfully":"Router connection failed");await refresh();})}>Test connection</Button>
+    <div className="mt-4 flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>act(async()=>{const{data}=await api.post(`/routers/${r.id}/test-connection`);if(data.data.ok)setNotice(data.data.simulated?"Simulator reachable — no physical router was connected":`Router connected: ${data.data.identity||r.name}`);else setError(data.data.error||"Router connection failed. Open Connection guide for help.");await refresh();})}>Test connection</Button>
     <Button size="sm" variant="outline" disabled={busy} onClick={()=>act(async()=>{const {data}=await api.get(`/routers/${r.id}/active-sessions`);setSessions({id:r.id,...data.data});})}>Live sessions</Button>
     <Button size="sm" variant="outline" onClick={()=>{setEditing(r.id);setSettings({...blank,...Object.fromEntries(Object.keys(blank).map(k=>[k,r[k as keyof Settings]??blank[k as keyof Settings]]))});}}>Access settings</Button></div>
     {editing===r.id&&<><SettingsFields value={settings} onChange={setSettings}/><Button className="mt-3" disabled={busy} onClick={()=>act(async()=>{await api.patch(`/routers/${r.id}/access-settings`,optional(settings));setEditing(null);await refresh();})}>Save access settings</Button></>}

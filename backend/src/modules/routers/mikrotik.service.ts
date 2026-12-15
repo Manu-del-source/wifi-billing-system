@@ -2,6 +2,7 @@ import { RouterOSAPI } from "node-routeros";
 import { decryptSecret } from "../../utils/crypto";
 import { simulator, simulatedHost, isSimulatedRouter } from "./router.simulator";
 export { isSimulatedRouter } from "./router.simulator";
+import { connectionDiagnostic, type ConnectionIssue } from "./connection-diagnostics";
 import { logger } from "../../utils/logger";
 
 interface RouterConnectionInfo {
@@ -43,7 +44,7 @@ async function withConnection<T>(info: RouterConnectionInfo, fn: (api: RouterWri
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const networkFailure = new Promise<never>((_, reject) => {
-      api.once("error", () => reject(new Error("Router connection interrupted")));
+      api.once("error", (error) => reject(error instanceof Error ? error : new Error("Router connection interrupted")));
       api.once("close", () => reject(new Error("Router connection closed")));
       timer = setTimeout(() => reject(new Error("Router operation timed out")), 30_000);
     });
@@ -55,16 +56,18 @@ async function withConnection<T>(info: RouterConnectionInfo, fn: (api: RouterWri
 }
 
 /** Verifies credentials/reachability — used by the "Test Connection" button in Settings. */
-export async function testConnection(info: RouterConnectionInfo): Promise<{ ok: boolean; identity?: string; error?: string }> {
+export async function testConnection(info: RouterConnectionInfo): Promise<{ ok: boolean; identity?: string; error?: string; code?:ConnectionIssue; simulated?:boolean }> {
   try {
     const identity = await withConnection(info, async (api) => {
       const rows = await api.write("/system/identity/print");
       return rows[0]?.name as string | undefined;
     });
-    return { ok: true, identity };
+    if (!identity) throw new Error("Router did not return its identity");
+    return { ok: true, identity, simulated:isSimulatedRouter(info.host) };
   } catch (err) {
-    logger.warn("MikroTik connection test failed", { host: info.host, error: (err as Error).message });
-    return { ok: false, error: (err as Error).message };
+    const issue=connectionDiagnostic(err);
+    logger.warn("MikroTik connection test failed", { host: info.host, code:issue.code });
+    return { ok: false, code:issue.code, error:issue.message };
   }
 }
 

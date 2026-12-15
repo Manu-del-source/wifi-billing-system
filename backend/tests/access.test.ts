@@ -102,3 +102,36 @@ test("missing or unsafe renewal profile fails closed; hotspot cannot use PPPoE r
   await applyAccess(api,router,{...params,mode:"HOTSPOT",enabled:false,renewalOnly:true});
   assert.equal(api.rows.get("/ip/hotspot/user")![0].disabled,"yes");
 });
+
+test("router connection help classifies failures without revealing raw exception details",async()=>{
+  const {connectionDiagnostic}=await import("../src/modules/routers/connection-diagnostics");
+  const cases:[string,string][]=[
+    ["Lab can only use the simulated router","SIMULATOR_ONLY"],["Simulator disabled","SIMULATOR_DISABLED"],
+    ["Router is not in the configured allowlist","HOST_NOT_ALLOWED"],["Router API requires TLS or a private encrypted management tunnel","SECURE_TRANSPORT_REQUIRED"],
+    ["self-signed certificate in certificate chain","CERTIFICATE"],["invalid user name or password (6)","AUTHENTICATION"],
+    ["not enough permissions","PERMISSION"],["connect ECONNREFUSED 192.168.88.1:8729","CONNECTION_REFUSED"],
+    ["Router operation timed out","TIMEOUT"],["getaddrinfo ENOTFOUND router.example.test","UNREACHABLE"],
+    ["password=super-secret unknown upstream error","UNKNOWN"],
+  ];
+  for(const [message,code] of cases){
+    const result=connectionDiagnostic(new Error(message));
+    assert.equal(result.code,code);
+    assert.ok(result.message.length>0);
+    assert.ok(!result.message.includes("super-secret"));
+  }
+});
+
+test("router test marks simulator success and refuses physical network operations in simulator mode",async()=>{
+  const {testConnection}=await import("../src/modules/routers/mikrotik.service");
+  const before=process.env.ROUTER_SIMULATOR;
+  try {
+    process.env.ROUTER_SIMULATOR="true";
+    const simulated=await testConnection({...router,host:"simulated-router.local"});
+    assert.equal(simulated.ok,true);assert.equal(simulated.simulated,true);
+    assert.equal((await testConnection(router)).code,"SIMULATOR_ONLY");
+    process.env.ROUTER_SIMULATOR="false";
+    assert.equal((await testConnection({...router,host:"simulated-router.local"})).code,"SIMULATOR_DISABLED");
+  }finally{
+    if(before===undefined)delete process.env.ROUTER_SIMULATOR;else process.env.ROUTER_SIMULATOR=before;
+  }
+});

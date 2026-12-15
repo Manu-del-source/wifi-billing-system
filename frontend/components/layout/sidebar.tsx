@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   LayoutDashboard, Users, Package, Ticket, Wallet, Router as RouterIcon,
-  BarChart3, Settings, ChevronsLeft, ChevronsRight, Wifi, Building2,
+  BarChart3, Settings, ChevronsLeft, ChevronsRight, Wifi, Building2, HelpCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -21,6 +21,7 @@ const navItems = [
   { href: "/reports", label: "Reports", icon: BarChart3 },
   { href: "/tenants", label: "ISP Tenants", icon: Building2 },
   { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/connection-help", label: "Connection help", icon: HelpCircle },
 ];
 
 export function Sidebar() {

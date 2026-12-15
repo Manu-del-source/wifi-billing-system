@@ -387,3 +387,43 @@ Automatic captive-detection redirects, real packet filtering, live Paystack
 channel reachability, and offline absolute expiry on the router are not
 verified by the software tests. Do not enable this on a customer network until
 the above physical acceptance tests pass.
+
+## In-app connection help and physical-router check
+
+Open **Routers → Connection guide** (also under **Connection help** in the
+dashboard sidebar) for interactive preparation checklists and troubleshooting
+for both MikroTik connection types. The checkboxes track manual progress only;
+the guide does not modify physical interfaces or firewall rules. The router
+connection test now returns a sanitized error category and specific recovery
+instructions; successful simulator tests are labeled simulated.
+
+For isolated testing of an actual MikroTik (not a customer network), first
+configure its dedicated management user, API-SSL certificate, routing and
+firewall. Set `ROUTER_ALLOWED_HOSTS` to the exact approved router IP / hostname
+in your private `backend/.env`. Stop the laptop simulator project without
+deleting its volumes, and use a distinct project and database:
+
+```bash
+sudo docker compose -p sokoni-lab -f docker-compose.yml -f compose.lab.yml stop
+sudo docker compose -p sokoni-router-check -f docker-compose.yml -f compose.router-check.yml up -d --build
+sudo docker compose -p sokoni-router-check -f docker-compose.yml -f compose.router-check.yml exec backend npm run prisma:seed
+```
+
+The hardware-check override forces simulator off, requires production-strength
+secrets and verified API-SSL, and disables the Paystack and Daraja merchant
+credentials. Never use this project for paying subscribers. The normal
+production setup is separate. Do not point a test project at a production router
+or database.
+
+If the operator's API-SSL certificate is signed by a private CA, place **only the
+public CA certificate in PEM format** at `router-ca.pem` and include the
+optional read-only trust override:
+
+```bash
+sudo docker compose -p sokoni-router-check -f docker-compose.yml -f compose.router-check.yml -f compose.router-ca.yml up -d --build
+```
+
+Use the same file arguments when recreating the backend. Certificate validation
+remains enabled. Do not share or mount the CA private key. The physical-router
+test and certificate mount still require acceptance on your actual laptop and
+RouterOS hardware.

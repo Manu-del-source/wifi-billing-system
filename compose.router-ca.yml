@@ -1,0 +1,15 @@
+# Optional: use together with compose.router-check.yml when your router's
+# API-SSL certificate is signed by your own trusted CA.
+# Export only the CA's public PEM certificate to ./router-ca.pem.
+services:
+  backend:
+    environment:
+      NODE_EXTRA_CA_CERTS: /run/sokoni/router-ca.pem
+    volumes:
+      - type: bind
+        source: ./router-ca.pem
+        target: /run/sokoni/router-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+          selinux: Z
