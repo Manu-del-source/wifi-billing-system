@@ -1,0 +1,18 @@
+# Use a DISTINCT local Compose project with an isolated, router-only test DB.
+# Do not run against an ISP's production router or production database.
+services:
+  backend:
+    environment:
+      NODE_ENV: production
+      ROUTER_SIMULATOR: "false"
+      ROUTER_PRIVATE_TUNNEL: "false"
+      # Block real payment providers in the hardware acceptance environment.
+      PAYSTACK_MODE: test
+      PAYSTACK_SECRET_KEY: ""
+      PAYSTACK_TENANT_ID: ""
+      MPESA_ENV: sandbox
+      MPESA_TENANT_ID: ""
+      MPESA_CONSUMER_KEY: ""
+      MPESA_CONSUMER_SECRET: ""
+      MPESA_PASSKEY: ""
+      PPPOE_RENEWAL_APPROVED_ROUTERS: ""

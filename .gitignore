@@ -10,3 +10,6 @@ logs/
 .DS_Store
 
 *.tsbuildinfo
+
+# Local router trust material (public CA only; never commit private keys)
+router-ca.pem
